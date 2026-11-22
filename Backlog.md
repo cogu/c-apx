@@ -150,21 +150,9 @@ Detailed protocol specification and state machine definitions are formalized in 
 * [x] Implement `APX_CMD_CLOSE_REMOTE_FILE` (completed).
 * [x] Implement `APX_CMD_SEND_ERROR_CODE` (completed).
 
-## 9. Shared Library Symbol Visibility and Windows DLL Export
+## 9. Shared Library Symbol Visibility and Windows DLL Export (Moved to v0.8.0)
 
-Control symbol visibility in `libapx_core` shared library builds and enable Windows DLL support.
-
-* **API Export Macro (`APX_API` / `DLL_PUBLIC`):**
-  * Establish a standard export/import macro header (e.g. finalizing `DLL_PUBLIC` in `apx/types.h` or creating `apx/export.h`).
-  * Linux/GCC/Clang: `__attribute__((visibility("default")))` when building the shared library.
-  * Windows/MSVC: `__declspec(dllexport)` when compiling `apx_core` as a DLL, and `__declspec(dllimport)` when consumed by external applications/tests.
-  * Set `DLL_LOCAL` to `__attribute__((visibility("hidden")))`.
-* **Annotate Public Header APIs:**
-  * Decorate all public API functions in `apx_core/include/apx/*.h` with the export macro.
-  * Keep internal symbols (including bundled submodule functions from `adt`, `cutil`, `dtl_type`, `dtl_json`, and `msocket`) hidden within the shared library.
-* **CMake Configuration:**
-  * Uncomment `target_compile_options(apx_core PRIVATE -fvisibility=hidden)` in `CMakeLists.txt` for ELF/Linux builds.
-  * Enable Windows DLL builds (`BUILD_SHARED_LIBS=ON`) once MSVC export definitions are in place.
+* Deferred to [Release v0.8.0, Item 2](#2-shared-library-symbol-visibility-and-windows-dll-export).
 
 ## 10. Switch `apx-node` and `apx-control` to Newline-Delimited JSON (NDJSON) (Completed)
 
@@ -224,7 +212,7 @@ To eliminate heap allocation overhead and per-connection garbage-collector threa
   * Implement `apx_file_manager_worker_prepare_send_local_small_data()` and `apx_file_manager_worker_prepare_send_local_soa_data()`, and handle both in `process_single_command()` and `cleanup_cmd_queue()`.
   * Add `apx_file_manager_write_local_data(self, address, const uint8_t *data, apx_size_t size)` in `file_manager.c` to automatically select Tier 1 (`<= 8` B), Tier 2 (`9..32` B), or Tier 3 (`> 32` B), and call it from `remote_route_data_to_file()` in `node_instance.c`.
 
-## 13. Support Multiple Providers per Require Port (`multiple-provider-policy`)
+## 13. Support Multiple Providers per Require Port (`multiple-provider-policy`) (Completed)
 
 **Status**: Completed
 
@@ -311,11 +299,11 @@ Prevent misspelled or unrecognized JSON configuration keys from being silently i
 
 **Acceptance criteria:** Tests cover warnings for unknown sections and keys, continued startup after these warnings, and no unknown-key warnings for recognized keys, supported aliases, or omitted optional settings.
 
-## 16. Compressed Transfer of APX Node Definitions (Signed and Unsigned)
+## 16. Compressed Transfer of APX Node Definitions (Signed and Unsigned) (Completed)
 
 **Status:** Completed. Explicit C client compression selection, argument-free `apx-node --compressed`, receiver validation/resource bounds, and logical definition/rejection logging are implemented and verified with both backends.
 
-**Depends on:** [Item 20: Compression Backend and CMake Integration](#20-compression-backend-and-cmake-integration).
+**Depends on:** [Item 20: Compression Backend and CMake Integration](#20-compression-backend-and-cmake-integration-completed).
 
 Detailed requirements, protocol rationale, compatibility rules, and acceptance tests are in the [compressed definition transfer design proposal](design/compressed_definition_transfer_spec.md). Wire layouts are specified in [RemoteFile v1.1](../apx/specifications/protocols/remotefile1_1.md#compressed-definition-transfer).
 
@@ -331,7 +319,7 @@ Detailed requirements, protocol rationale, compatibility rules, and acceptance t
 
 **Out of scope:** Backend implementation and CMake dependency setup (item 20), automatic legacy fallback/capability negotiation, signal/initial-value/port-count compression, and implementation of the node-definition cache. py-apx and APX-ES will be developed together as part of the ecosystem work for c-apx v0.6.0. Generator, other-language client, gateway, broader interoperability/lifecycle acceptance, and performance benchmark work are not completion criteria for this item.
 
-## 17. Retire Unused `"max-num-events"` Configuration & `APX_MAX_NUM_EVENTS`
+## 17. Retire Unused `"max-num-events"` Configuration & `APX_MAX_NUM_EVENTS` (Completed)
 
 * **Status**: Completed
 
@@ -407,9 +395,9 @@ The JSON configuration setting `"max-num-events"` and the compile-time macro `AP
   * Unit tests in `testsuite_server_cfg.c` for parsing `"handshake-timeout-ms"` and invalid-value warnings.
   * Integration tests in `tests/test_server_lifecycle.py` simulating silent/unresponsive clients and verifying that legitimate clients can connect after timeouts expire.
 
-## 20. Compression Backend and CMake Integration
+## 20. Compression Backend and CMake Integration (Completed)
 
-**Status:** Completed. Provide the codec and build infrastructure required by [item 16](#16-compressed-transfer-of-apx-node-definitions-signed-and-unsigned), independently of RemoteFile, signing, or caching.
+**Status:** Completed. Provide the codec and build infrastructure required by [item 16](#16-compressed-transfer-of-apx-node-definitions-signed-and-unsigned-completed), independently of RemoteFile, signing, or caching.
 
 * **Internal API:** Support both compression and bounded decompression of one zlib-wrapped DEFLATE stream (RFC 1950 / RFC 1951), without preset dictionaries. Dynamic C clients need compression; servers receiving definitions need decompression. Define explicit buffer ownership, output sizes, and repository-standard error reporting. Keep library-specific includes, calls, and preprocessor selection inside the compression module.
 * **Backend Selection:** Add one CMake cache string, `APX_COMPRESSION_BACKEND`, accepting `zlib` or `miniz`. Default to zlib for Linux targets and miniz for Windows targets, with explicit overrides on either platform. Compile and link exactly one backend; reject invalid selections or unavailable dependencies rather than silently switching libraries. Keep backend compile definitions target-private.
@@ -425,7 +413,7 @@ The JSON configuration setting `"max-num-events"` and the compile-time macro `AP
 The backend does not imply compression of `server.log` or `.apxlog` containers.
 Logical-definition capture and structured rejection events are owned by item 16.
 
-## 21. Retire Legacy `cutil` SHA-256 in Favor of Mbed TLS (`apx_crypto_sha256`)
+## 21. Retire Legacy `cutil` SHA-256 in Favor of Mbed TLS (`apx_crypto_sha256`) (Completed)
 
 * **Status:** Completed. Eliminated redundant SHA-256 implementations and unified cryptographic hashing across `c-apx`.
 
@@ -552,3 +540,19 @@ These specification conformance and protocol features are deferred until after `
     * `--rate <float>`: Time scaling (e.g. `1.0` real-time, `2.0` 2x speed, `0.5` half speed).
     * `--loop`: Loop playback indefinitely.
     * `--exclude-node <name>` / `--include-nodes <names>`: Node filtering to simulate surrounding vehicle bus nodes while running real ECU node under test.
+
+## 2. Shared Library Symbol Visibility and Windows DLL Export
+
+Control symbol visibility in `libapx_core` shared library builds and enable Windows DLL support.
+
+* **API Export Macro (`APX_API` / `DLL_PUBLIC`):**
+  * Establish a standard export/import macro header (e.g. finalizing `DLL_PUBLIC` in `apx/types.h` or creating `apx/export.h`).
+  * Linux/GCC/Clang: `__attribute__((visibility("default")))` when building the shared library.
+  * Windows/MSVC: `__declspec(dllexport)` when compiling `apx_core` as a DLL, and `__declspec(dllimport)` when consumed by external applications/tests.
+  * Set `DLL_LOCAL` to `__attribute__((visibility("hidden")))`.
+* **Annotate Public Header APIs:**
+  * Decorate all public API functions in `apx_core/include/apx/*.h` with the export macro.
+  * Keep internal symbols (including bundled submodule functions from `adt`, `cutil`, `dtl_type`, `dtl_json`, and `msocket`) hidden within the shared library.
+* **CMake Configuration:**
+  * Uncomment `target_compile_options(apx_core PRIVATE -fvisibility=hidden)` in `CMakeLists.txt` for ELF/Linux builds.
+  * Enable Windows DLL builds (`BUILD_SHARED_LIBS=ON`) once MSVC export definitions are in place.
