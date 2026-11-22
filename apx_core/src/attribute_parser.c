@@ -16,7 +16,6 @@
 #include "apx/parser_base.h"
 #include "bstr.h"
 #include <assert.h>
-#include <ctype.h>
 #include <malloc.h>
 #include <stdlib.h>
 #include <string.h>
@@ -351,7 +350,10 @@ uint8_t const *apx_attribute_parser_parse_initializer(
     }
     if (next == NULL)
     {
-      apx_attribute_parser_set_error(self, APX_PARSE_ERROR, begin);
+      if (self->last_error == APX_NO_ERROR)
+      {
+        apx_attribute_parser_set_error(self, APX_PARSE_ERROR, begin);
+      }
     }
     apx_attribute_parse_state_delete(self->state);
     self->state = NULL;
@@ -528,7 +530,10 @@ static uint8_t const *apx_attribute_parser_parse_single_port_attribute(
     }
     else
     {
-      apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
+      if (self->last_error == APX_NO_ERROR)
+      {
+        apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
+      }
       next = NULL;
     }
   }
@@ -601,7 +606,10 @@ static uint8_t const *apx_attribute_parser_parse_single_type_attribute(
       {
         apx_computation_vdelete((void *)computation);
       }
-      apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
+      if (self->last_error == APX_NO_ERROR)
+      {
+        apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
+      }
       next = NULL;
     }
     return next;
@@ -616,6 +624,10 @@ static uint8_t const *apx_attribute_parser_parse_initializer_list(
   {
     uint8_t c;
     next = bstr_lstrip(next, end);
+    if (next >= end)
+    {
+      break;
+    }
     c = *next;
 
     if (c == '{')
@@ -653,6 +665,10 @@ POST_VALUE_HANDLER:
     if (apx_attribute_parser_is_initializer_list(self))
     {
       next = bstr_lstrip(next, end);
+      if (next >= end)
+      {
+        return NULL;
+      }
       c = *next;
       if (apx_attribute_parse_state_has_value(self->state))
       {
@@ -730,11 +746,15 @@ static uint8_t const *apx_attribute_parser_parse_scalar(
   apx_attribute_parser_t *self, uint8_t const *begin, uint8_t const *end)
 {
   uint8_t const *next = begin;
-  uint8_t c = *next;
   assert(self != NULL);
+  if (next >= end)
+  {
+    return NULL;
+  }
+  uint8_t c = *next;
   if (c > 0)
   {
-    if (isdigit(c))
+    if (bstr_pred_is_digit((int)c))
     {
       uint8_t const *result;
       self->state->sv = dtl_sv_new();
@@ -743,6 +763,10 @@ static uint8_t const *apx_attribute_parser_parse_scalar(
       {
         assert(result <= end);
         next = result;
+      }
+      else if (result == NULL)
+      {
+        return NULL;
       }
     }
     else if (c == '-')
@@ -757,6 +781,10 @@ static uint8_t const *apx_attribute_parser_parse_scalar(
         {
           assert(result <= end);
           next = result;
+        }
+        else if (result == NULL)
+        {
+          return NULL;
         }
       }
       else
@@ -774,6 +802,10 @@ static uint8_t const *apx_attribute_parser_parse_scalar(
         assert(result <= end);
         next = result;
       }
+      else if (result == NULL)
+      {
+        return NULL;
+      }
     }
   }
   return next;
@@ -782,10 +814,9 @@ static uint8_t const *apx_attribute_parser_parse_scalar(
 static uint8_t const *apx_attribute_parser_parse_integer_literal(
   uint8_t const *next, uint8_t const *end, bool unary_minus, dtl_sv_t *sv)
 {
-  uint8_t *end_ptr = NULL;
-  unsigned long value;
-  value = strtoul((const char *)next, (char **)&end_ptr, 0);
-  if ((end_ptr > next) && (end_ptr <= end))
+  unsigned long value = 0UL;
+  uint8_t const *end_ptr = bstr_parse_unsigned_long(next, end, 0, &value);
+  if ((end_ptr != NULL) && (end_ptr > next) && (end_ptr <= end))
   {
     next = end_ptr;
     if (unary_minus && (value == 0x80000000UL))
@@ -812,13 +843,14 @@ static uint8_t const *apx_attribute_parser_parse_integer_literal(
 static uint8_t const *apx_attribute_parser_parse_string_literal(uint8_t const *begin, uint8_t const *end, dtl_sv_t *sv)
 {
   assert(begin < end);
-  uint8_t const *next = bstr_match_pair(begin, end, '"', '"', '\\');
-  if (next > begin)
+  adt_str_t decoded;
+  adt_str_create(&decoded);
+  uint8_t const *next = apx_parser_base_parse_utf8_string_literal(begin, end, &decoded);
+  if (next != NULL)
   {
-    assert(next < end);
-    dtl_sv_set_bstr(sv, begin + 1, next);
-    next++; // skip past ending '"' character
+    dtl_sv_set_str(sv, &decoded);
   }
+  adt_str_destroy(&decoded);
   return next;
 }
 
@@ -879,6 +911,10 @@ static uint8_t const *apx_attribute_parser_parse_value_table(
     while (next < end)
     {
       next = bstr_lstrip(next, end);
+      if (next >= end)
+      {
+        break;
+      }
       uint8_t const *result = apx_attribute_parser_parse_value_table_arg(self, next, end, &state);
       if (result > next)
       {
@@ -891,6 +927,10 @@ static uint8_t const *apx_attribute_parser_parse_value_table(
         break;
       }
       next = bstr_lstrip(next, end);
+      if (next >= end)
+      {
+        break;
+      }
       const char c = (char)*next;
       if (c == ',')
       {
@@ -908,6 +948,10 @@ static uint8_t const *apx_attribute_parser_parse_value_table(
           return NULL;
         }
         return next + 1;
+      }
+      else
+      {
+        break;
       }
     }
       // This is the error path, we should not normally end up here.
@@ -936,6 +980,10 @@ static uint8_t const *apx_attribute_parser_parse_rational_scaling(
     {
       uint8_t const *result;
       next = bstr_lstrip(next, end);
+      if (next >= end)
+      {
+        break;
+      }
       result = apx_attribute_parser_parse_rational_scaling_arg(self, next, end, &state);
       if (result > next)
       {
@@ -948,6 +996,10 @@ static uint8_t const *apx_attribute_parser_parse_rational_scaling(
         break;
       }
       next = bstr_lstrip(next, end);
+      if (next >= end)
+      {
+        break;
+      }
       const char c = (char)*next;
       if (c == ',')
       {
@@ -966,9 +1018,13 @@ static uint8_t const *apx_attribute_parser_parse_rational_scaling(
         }
         return next + 1;
       }
+      else
+      {
+        break;
+      }
     }
       // This is the error path, we should not normally end up here.
-    if (self->error_next == APX_NO_ERROR)
+    if (self->error_next == NULL)
     {
       apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
     }
@@ -1001,7 +1057,7 @@ static uint8_t const *apx_attribute_parser_parse_value_table_arg(
         next++;
         arg_type = APX_ARGUMENT_TYPE_INTEGER_LITERAL;
       }
-      else if (isdigit((int)c))
+      else if (bstr_pred_is_digit((int)c))
       {
         arg_type = APX_ARGUMENT_TYPE_INTEGER_LITERAL;
       }
@@ -1042,6 +1098,11 @@ static uint8_t const *apx_attribute_parser_parse_value_table_arg(
       result = bstr_match_pair(next, end, '"', '"', '\\');
       if (result > next)
       {
+        if (!apx_parser_base_is_valid_name(next + 1, result))
+        {
+          apx_attribute_parser_set_error(self, APX_INVALID_NAME_ERROR, next);
+          return NULL;
+        }
         adt_str_t *str = adt_str_new_bstr(next + 1, result);
         if (str == NULL)
         {
@@ -1056,11 +1117,18 @@ static uint8_t const *apx_attribute_parser_parse_value_table_arg(
         }
         next = result + 1; // skip past ending '"' character
       }
+      else
+      {
+        result = NULL;
+      }
       break;
     }
     if (result == NULL)
     {
-      apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
+      if (self->last_error == APX_NO_ERROR)
+      {
+        apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
+      }
       return result;
     }
   }
@@ -1118,18 +1186,27 @@ static uint8_t const *apx_attribute_parser_parse_rational_scaling_arg(apx_attrib
       }
       break;
     case APX_RATIONAL_ARG_INDEX_5: // Unit (string literal)
-      result = bstr_match_pair(next, end, '"', '"', '\\');
+    {
+      adt_str_t decoded;
+      adt_str_create(&decoded);
+      result = apx_parser_base_parse_utf8_string_literal(next, end, &decoded);
       if (result > next)
       {
-        rss->unit = bstr_make_cstr(next + 1, result);
+        const char *unit_cstr = adt_str_cstr(&decoded);
+        rss->unit = (unit_cstr != NULL) ? STRDUP(unit_cstr) : NULL;
+        adt_str_destroy(&decoded);
         if (rss->unit == NULL)
         {
           apx_attribute_parser_set_error(self, APX_MEM_ERROR, next);
           return NULL;
         }
-        result++;
       }
-      break;
+      else
+      {
+        adt_str_destroy(&decoded);
+      }
+    }
+    break;
     default:
       result = NULL;
     }
@@ -1142,12 +1219,11 @@ static uint8_t const *apx_attribute_parser_parse_rational_scaling_arg(apx_attrib
 static uint8_t const *apx_attribute_parser_parse_lower_limit(
   uint8_t const *begin, uint8_t const *end, bool unary_minus, apx_range_t *range)
 {
-  const char *next = (const char *)begin;
-  char *end_ptr;
-  uint32_t tmp = (uint32_t)strtoul(next, &end_ptr, 0);
-  if ((end_ptr > next) && (end_ptr <= (const char *)end))
+  unsigned long parsed = 0UL;
+  uint8_t const *end_ptr = bstr_parse_unsigned_long(begin, end, 0, &parsed);
+  if ((end_ptr != NULL) && (end_ptr > begin) && (end_ptr <= end))
   {
-    next = end_ptr;
+    uint32_t tmp = (uint32_t)parsed;
     if (unary_minus)
     {
       if (tmp > 0x80000000UL)
@@ -1161,37 +1237,30 @@ static uint8_t const *apx_attribute_parser_parse_lower_limit(
     {
       range->lower.u32 = tmp;
     }
+    return end_ptr;
   }
-  else
-  {
-    next = NULL;
-  }
-  return (uint8_t const *)next;
+  return NULL;
 }
 
 static uint8_t const *apx_attribute_parser_parse_upper_limit(
   uint8_t const *begin, uint8_t const *end, bool unary_minus, apx_range_t *range)
 {
-  const char *next = (const char *)begin;
-  char *end_ptr;
-  uint32_t tmp = (uint32_t)strtoul(next, &end_ptr, 0);
-  if ((end_ptr > next) && (end_ptr <= (const char *)end))
+  unsigned long parsed = 0UL;
+  uint8_t const *end_ptr = bstr_parse_unsigned_long(begin, end, 0, &parsed);
+  if ((end_ptr != NULL) && (end_ptr > begin) && (end_ptr <= end))
   {
-    next = end_ptr;
+    uint32_t tmp = (uint32_t)parsed;
     if (unary_minus)
     {
       if (!range->is_signed_range)
       {
-        next = NULL; // lower range is positive while upper range is negative?
+        return NULL; // lower range is positive while upper range is negative?
       }
-      else
+      if (tmp > 0x80000000UL)
       {
-        if (tmp > 0x80000000UL)
-        {
-          return NULL; // value out of range
-        }
-        range->upper.i32 = -((int32_t)tmp);
+        return NULL; // value out of range
       }
+      range->upper.i32 = -((int32_t)tmp);
     }
     else
     {
@@ -1208,12 +1277,9 @@ static uint8_t const *apx_attribute_parser_parse_upper_limit(
         range->upper.u32 = tmp;
       }
     }
+    return end_ptr;
   }
-  else
-  {
-    next = NULL;
-  }
-  return (uint8_t const *)next;
+  return NULL;
 }
 
 static bool apx_attribute_parser_is_initializer_list(apx_attribute_parser_t *self)

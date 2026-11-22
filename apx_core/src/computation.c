@@ -526,7 +526,62 @@ adt_str_t *apx_rational_scaling_to_string(apx_rational_scaling_t const *self)
       adt_str_append_cstr(retval, buf);
       adt_str_push(retval, ',');
       adt_str_push(retval, '"');
-      adt_str_append_cstr(retval, self->unit);
+      if (self->unit != NULL)
+      {
+        uint8_t const *unit_bytes = (uint8_t const *)self->unit;
+        size_t const unit_len = strlen(self->unit);
+        size_t run_start = 0u;
+        for (size_t i = 0u; i < unit_len; i++)
+        {
+          uint8_t const c = unit_bytes[i];
+          char const *esc = NULL;
+          char ubuf[7];
+          switch (c)
+          {
+          case '"':
+            esc = "\\\"";
+            break;
+          case '\\':
+            esc = "\\\\";
+            break;
+          case '\b':
+            esc = "\\b";
+            break;
+          case '\f':
+            esc = "\\f";
+            break;
+          case '\n':
+            esc = "\\n";
+            break;
+          case '\r':
+            esc = "\\r";
+            break;
+          case '\t':
+            esc = "\\t";
+            break;
+          default:
+            if (c < 0x20u)
+            {
+              snprintf(ubuf, sizeof(ubuf), "\\u%04x", (unsigned int)c);
+              esc = ubuf;
+            }
+            break;
+          }
+          if (esc != NULL)
+          {
+            if (i > run_start)
+            {
+              adt_str_append_bstr(retval, unit_bytes + run_start, unit_bytes + i);
+            }
+            adt_str_append_cstr(retval, esc);
+            run_start = i + 1u;
+          }
+        }
+        if (unit_len > run_start)
+        {
+          adt_str_append_bstr(retval, unit_bytes + run_start, unit_bytes + unit_len);
+        }
+      }
       adt_str_push(retval, '"');
       adt_str_push(retval, ')');
     }

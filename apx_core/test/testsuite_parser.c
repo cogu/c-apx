@@ -70,6 +70,9 @@ static void test_parse_type_signature_too_long(CuTest *tc);
 static void test_parse_v12_named_type_ref_emits_warning(CuTest *tc);
 static void test_parse_v12_indexed_type_ref_no_warnings(CuTest *tc);
 static void test_parse_v12_warnings_retained_on_subsequent_error(CuTest *tc);
+static void test_parse_scoped_names_and_strict_identifiers(CuTest *tc);
+static void test_parse_utf8_string_literals_and_escapes(CuTest *tc);
+static void test_parse_invalid_utf8_and_chunked_streaming(CuTest *tc);
 
 //////////////////////////////////////////////////////////////////////////////
 // GLOBAL VARIABLES
@@ -121,6 +124,9 @@ CuSuite *testsuite_apx_parser(void)
   SUITE_ADD_TEST(suite, test_parse_v12_named_type_ref_emits_warning);
   SUITE_ADD_TEST(suite, test_parse_v12_indexed_type_ref_no_warnings);
   SUITE_ADD_TEST(suite, test_parse_v12_warnings_retained_on_subsequent_error);
+  SUITE_ADD_TEST(suite, test_parse_scoped_names_and_strict_identifiers);
+  SUITE_ADD_TEST(suite, test_parse_utf8_string_literals_and_escapes);
+  SUITE_ADD_TEST(suite, test_parse_invalid_utf8_and_chunked_streaming);
 
   return suite;
 }
@@ -1126,25 +1132,35 @@ static void test_parse_error_line_number_with_blank_lines(CuTest *tc)
 static void test_parse_comment_with_hash_in_quotes(CuTest *tc)
 {
   const char *apx_text = "APX/1.3\n"
-                         "N\"NodeWith#Hash\"\n"
-                         "P\"Port#1\"S:=0 # Trailing comment after hash in name\n";
+                         "N\"NodeWithHashInString\"\n"
+                         "T\"Unit_T\"S:RS(0, 100, 0, 1, 1, \"#deg\") # Trailing comment after hash in RS unit\n"
+                         "P\"Message\"A[16]:=\"Value#1\" # Trailing comment after hash in string\n";
   apx_parser_t parser;
   apx_istream_t stream;
   apx_node_t *node;
   apx_port_t *port;
+  apx_port_attributes_t *attributes;
+  dtl_sv_t *init_value;
+  bool ok = false;
 
   apx_istream_create(&stream);
   apx_parser_create(&parser, &stream);
   CuAssertUIntEquals(tc, APX_NO_ERROR, apx_parser_parse_cstr(&parser, apx_text));
   node = apx_parser_take_last_node(&parser);
   CuAssertPtrNotNull(tc, node);
-  CuAssertStrEquals(tc, "NodeWith#Hash", apx_node_get_name(node));
+  CuAssertStrEquals(tc, "NodeWithHashInString", apx_node_get_name(node));
   CuAssertIntEquals(tc, 1, apx_node_num_provide_ports(node));
 
   port = apx_node_get_last_provide_port(node);
   CuAssertPtrNotNull(tc, port);
-  CuAssertStrEquals(tc, "Port#1", apx_port_get_name(port));
-  CuAssertIntEquals(tc, 3, port->line_number);
+  CuAssertStrEquals(tc, "Message", apx_port_get_name(port));
+  CuAssertIntEquals(tc, 4, port->line_number);
+  attributes = apx_port_get_attributes(port);
+  CuAssertPtrNotNull(tc, attributes);
+  init_value = (dtl_sv_t *)apx_port_attributes_get_init_value(attributes);
+  CuAssertPtrNotNull(tc, init_value);
+  CuAssertStrEquals(tc, "Value#1", dtl_sv_to_cstr(init_value, &ok));
+  CuAssertTrue(tc, ok);
 
   apx_node_delete(node);
   apx_parser_destroy(&parser);
@@ -1293,6 +1309,205 @@ static void test_parse_v12_warnings_retained_on_subsequent_error(CuTest *tc)
   apx_parser_warning_t const *w0 = apx_parser_get_warning(&parser, 0);
   CuAssertPtrNotNull(tc, w0);
   CuAssertIntEquals(tc, 4, apx_parser_warning_get_line(w0));
+
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+}
+
+static void test_parse_scoped_names_and_strict_identifiers(CuTest *tc)
+{
+  apx_parser_t parser;
+  apx_istream_t stream;
+  apx_node_t *node = NULL;
+
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+
+  // Valid strict Node Name + ScopedName for types, type references, and ports
+  const char *valid_apx = "APX/1.3\n"
+                          "N\"Audio_Node-1\"\n"
+                          "T\"audio/Volume_T\"S\n"
+                          "T\"audio.Balance_T\"c\n"
+                          "P\"audio/volume\"T[\"audio/Volume_T\"]:=0xFFFF\n"
+                          "R\"audio.balance\"T[\"audio.Balance_T\"]:=0\n"
+                          "P\"vehicle/hvac.temp\"{\"Room_1\"S\"Zone-2\"C}:={20,1}\n";
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_parser_parse_cstr(&parser, valid_apx));
+  node = apx_parser_take_last_node(&parser);
+  CuAssertPtrNotNull(tc, node);
+  CuAssertStrEquals(tc, "Audio_Node-1", apx_node_get_name(node));
+  CuAssertIntEquals(tc, 2, apx_node_num_provide_ports(node));
+  CuAssertIntEquals(tc, 1, apx_node_num_require_ports(node));
+  CuAssertStrEquals(tc, "audio/volume", apx_port_get_name(apx_node_get_provide_port(node, 0)));
+  CuAssertStrEquals(tc, "vehicle/hvac.temp", apx_port_get_name(apx_node_get_provide_port(node, 1)));
+  CuAssertStrEquals(tc, "audio.balance", apx_port_get_name(apx_node_get_require_port(node, 0)));
+  apx_node_delete(node);
+
+  // Invalid names rejected with APX_INVALID_NAME_ERROR
+  const char *invalid_cases[] = {
+    "APX/1.3\nN\"\"\n",                                          // empty node name
+    "APX/1.3\nN\"MyNode.\"\n",                                   // dot in node name
+    "APX/1.3\nN\"ns/MyNode\"\n",                                 // slash in node name
+    "APX/1.3\nN\"Malm\xC3\xB6\"\n",                              // UTF-8 in node name
+    "APX/1.3\nN\"My Node\"\n",                                   // space in node name
+    "APX/1.3\nN\"Ok\"\nT\"\"C\n",                                // empty type name
+    "APX/1.3\nN\"Ok\"\nT\"/leading\"C\n",                        // leading slash
+    "APX/1.3\nN\"Ok\"\nT\"trailing/\"C\n",                       // trailing slash
+    "APX/1.3\nN\"Ok\"\nT\"a//b\"C\n",                            // double slash
+    "APX/1.3\nN\"Ok\"\nT\"a..b\"C\n",                            // double dot
+    "APX/1.3\nN\"Ok\"\nT\"a/.b\"C\n",                            // consecutive mixed separators
+    "APX/1.3\nN\"Ok\"\nT\"Type\xC3\xB6\"C\n",                    // UTF-8 in type name
+    "APX/1.3\nN\"Ok\"\nP\"\"C\n",                                // empty port name
+    "APX/1.3\nN\"Ok\"\nP\".leading\"C\n",                        // leading dot
+    "APX/1.3\nN\"Ok\"\nP\"trailing.\"C\n",                       // trailing dot
+    "APX/1.3\nN\"Ok\"\nP\"Port\xC3\xA5\"C\n",                    // UTF-8 in port name
+    "APX/1.3\nN\"Ok\"\nR\"a/b\"T[\"Bad\xC3\xB6\"]\n",            // UTF-8 in type ref
+    "APX/1.3\nN\"Ok\"\nP\"Rec\"{\"field/sub\"C}\n",              // slash in record field
+    "APX/1.3\nN\"Ok\"\nP\"Rec\"{\"f\xC3\xB6\"C}\n",              // UTF-8 in record field
+    "APX/1.3\nN\"Ok\"\nT\"E_T\"C(0,1):VT(\"Off\",\"\xC3\x96\")\n" // UTF-8 in VT label
+  };
+  for (size_t i = 0u; i < (sizeof(invalid_cases) / sizeof(invalid_cases[0])); i++)
+  {
+    CuAssertIntEquals(tc, APX_INVALID_NAME_ERROR, apx_parser_parse_cstr(&parser, invalid_cases[i]));
+  }
+
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+}
+
+static void test_parse_utf8_string_literals_and_escapes(CuTest *tc)
+{
+  const char *apx_text = "APX/1.3\n"
+                         "# Kommentar med \xC3\xA5\xC3\xA4\xC3\xB6 och \xF0\x9F\x98\x80\n"
+                         "N\"Utf8Node\"\n"
+                         "T\"Temp_T\"S:RS(0, 100, 0, 1, 1, \"\xC2\xB0"
+                         "C\")\n"
+                         "P\"City\"A[16]:=\"Malm\xC3\xB6\"\n"
+                         "P\"Escaped\"A[64]:=\"Line 1\\n\\\"Quoted\\\"\\\\tab\\t\\u00E5\\uD83D\\uDE00\"\n";
+  apx_parser_t parser;
+  apx_istream_t stream;
+  apx_node_t *node = NULL;
+  bool ok = false;
+
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_parser_parse_cstr(&parser, apx_text));
+  node = apx_parser_take_last_node(&parser);
+  CuAssertPtrNotNull(tc, node);
+
+  // Check UTF-8 RS unit
+  apx_data_type_t *dt = apx_node_get_data_type(node, 0);
+  CuAssertPtrNotNull(tc, dt);
+  apx_type_attributes_t *type_attr = apx_data_type_get_attributes(dt);
+  CuAssertPtrNotNull(tc, type_attr);
+  apx_rational_scaling_t *rs = (apx_rational_scaling_t *)apx_type_attributes_get_computation(type_attr, 0);
+  CuAssertPtrNotNull(tc, rs);
+  CuAssertStrEquals(tc,
+    "\xC2\xB0"
+    "C",
+    rs->unit);
+
+  // Check UTF-8 string initializer
+  apx_port_t *p0 = apx_node_get_provide_port(node, 0);
+  CuAssertPtrNotNull(tc, p0);
+  dtl_sv_t *sv0 = (dtl_sv_t *)apx_port_attributes_get_init_value(apx_port_get_attributes(p0));
+  CuAssertPtrNotNull(tc, sv0);
+  CuAssertStrEquals(tc, "Malm\xC3\xB6", dtl_sv_to_cstr(sv0, &ok));
+  CuAssertTrue(tc, ok);
+
+  // Check JSON escape decoding including \n, \", \\, \t, \u00E5, surrogate pair \uD83D\uDE00
+  apx_port_t *p1 = apx_node_get_provide_port(node, 1);
+  CuAssertPtrNotNull(tc, p1);
+  dtl_sv_t *sv1 = (dtl_sv_t *)apx_port_attributes_get_init_value(apx_port_get_attributes(p1));
+  CuAssertPtrNotNull(tc, sv1);
+  CuAssertStrEquals(tc, "Line 1\n\"Quoted\"\\tab\t\xC3\xA5\xF0\x9F\x98\x80", dtl_sv_to_cstr(sv1, &ok));
+  CuAssertTrue(tc, ok);
+
+  apx_node_delete(node);
+
+  // Reject unescaped control chars, DEL (0x7F), invalid escape, and unpaired surrogate in StringLiteral
+  const char *bad_strings[] = {"APX/1.3\nN\"Ok\"\nP\"S\"A[16]:=\"raw\ttab\"\n",
+    "APX/1.3\nN\"Ok\"\nP\"S\"A[16]:=\"raw\177del\"\n", "APX/1.3\nN\"Ok\"\nP\"S\"A[16]:=\"bad\\q\"\n",
+    "APX/1.3\nN\"Ok\"\nP\"S\"A[16]:=\"\\uD800\"\n"};
+  for (size_t i = 0u; i < (sizeof(bad_strings) / sizeof(bad_strings[0])); i++)
+  {
+    CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, bad_strings[i]));
+    CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  }
+
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+}
+
+static void test_parse_invalid_utf8_and_chunked_streaming(CuTest *tc)
+{
+  apx_parser_t parser;
+  apx_istream_t stream;
+
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+
+  // UTF-8 BOM at start of file is rejected
+  const char *with_bom = "\xEF\xBB\xBF"
+                         "APX/1.3\nN\"Ok\"\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, with_bom));
+  CuAssertIntEquals(tc, 1, apx_parser_get_error_line(&parser));
+
+  // Non-ASCII at start of line is rejected
+  const char *non_ascii_start = "APX/1.3\nN\"Ok\"\n\xC3\xA4"
+                                "P\"S\"C\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, non_ascii_start));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+
+  // Malformed UTF-8 in comment, overlong, surrogate, lone continuation, truncated UTF-8
+  const char *malformed_cases[] = {"APX/1.3\nN\"Ok\"\n# bad comment \xE4\x61\n",
+    "APX/1.3\nN\"Ok\"\nP\"S\"A[8]:=\"\xC0\x80\"\n", "APX/1.3\nN\"Ok\"\nP\"S\"A[8]:=\"\xED\xA0\x80\"\n",
+    "APX/1.3\nN\"Ok\"\nP\"S\"A[8]:=\"\x80\"\n", "APX/1.3\nN\"Ok\"\nP\"S\"A[8]:=\"\xE3\x82"};
+  for (size_t i = 0u; i < (sizeof(malformed_cases) / sizeof(malformed_cases[0])); i++)
+  {
+    CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, malformed_cases[i]));
+    CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  }
+
+  // Embedded NUL byte inside binary stream is rejected
+  const uint8_t with_nul[] = "APX/1.3\nN\"Ok\"\nP\"S\"A[8]:=\"a\0b\"\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_bstr(&parser, with_nul, with_nul + sizeof(with_nul) - 1u));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+
+  // Chunk-split valid UTF-8 (1 byte per write) reassembles and parses cleanly
+  const char *chunked_valid = "APX/1.3\n"
+                              "N\"ChunkNode\"\n"
+                              "P\"Greeting\"A[32]:=\"Hej Malm\xC3\xB6 \xF0\x9F\x98\x80\"\n";
+  size_t const chunked_len = strlen(chunked_valid);
+  apx_istream_reset(&stream);
+  apx_istream_open(&stream);
+  for (size_t i = 0u; i < chunked_len; i++)
+  {
+    apx_istream_write(&stream, (const uint8_t *)(chunked_valid + i), 1u);
+  }
+  apx_istream_close(&stream);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_parser_get_last_error(&parser));
+  apx_node_t *node = apx_parser_take_last_node(&parser);
+  CuAssertPtrNotNull(tc, node);
+  apx_port_t *port = apx_node_get_provide_port(node, 0);
+  CuAssertPtrNotNull(tc, port);
+  bool ok = false;
+  dtl_sv_t *sv = (dtl_sv_t *)apx_port_attributes_get_init_value(apx_port_get_attributes(port));
+  CuAssertStrEquals(tc, "Hej Malm\xC3\xB6 \xF0\x9F\x98\x80", dtl_sv_to_cstr(sv, &ok));
+  CuAssertTrue(tc, ok);
+  apx_node_delete(node);
+
+  // Chunk-split malformed UTF-8 fails on offending line and ignores subsequent chunks
+  const char *chunked_bad = "APX/1.3\nN\"BadChunk\"\nP\"S\"A[16]:=\"\xC3\x28\"\nP\"After\"C:=1\n";
+  size_t const chunked_bad_len = strlen(chunked_bad);
+  apx_istream_reset(&stream);
+  apx_istream_open(&stream);
+  for (size_t i = 0u; i < chunked_bad_len; i++)
+  {
+    apx_istream_write(&stream, (const uint8_t *)(chunked_bad + i), 1u);
+  }
+  apx_istream_close(&stream);
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_get_last_error(&parser));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
 
   apx_parser_destroy(&parser);
   apx_istream_destroy(&stream);

@@ -16,6 +16,8 @@
 //////////////////////////////////////////////////////////////////////////////
 #include "apx/types.h"
 
+struct adt_str_tag;
+
 //////////////////////////////////////////////////////////////////////////////
 // PUBLIC CONSTANTS AND DATA TYPES
 //////////////////////////////////////////////////////////////////////////////
@@ -30,5 +32,10 @@ uint8_t const *apx_parser_base_parse_u32(uint8_t const *begin, uint8_t const *en
 uint8_t const *apx_parser_base_parse_i64(uint8_t const *begin, uint8_t const *end, int64_t *v);
 uint8_t const *apx_parser_base_parse_u64(uint8_t const *begin, uint8_t const *end, uint64_t *v);
 uint8_t const *apx_parser_base_parse_string_literal(uint8_t const *begin, uint8_t const *end);
+uint8_t const *apx_parser_base_parse_utf8_string_literal(
+  uint8_t const *begin, uint8_t const *end, struct adt_str_tag *out);
+bool apx_parser_base_is_valid_name(uint8_t const *begin, uint8_t const *end);
+bool apx_parser_base_is_valid_scoped_name(uint8_t const *begin, uint8_t const *end);
+bool apx_parser_base_is_valid_utf8(uint8_t const *begin, uint8_t const *end);
 
 #endif // APX_PARSER_BASE_H

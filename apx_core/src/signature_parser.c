@@ -205,6 +205,11 @@ static uint8_t const *apx_signature_parser_parse_data_element(
     {
       name_begin = next + 1; // Don't include first '"' character
       name_end = result;
+      if (!apx_parser_base_is_valid_name(name_begin, name_end))
+      {
+        apx_signature_parser_set_error(self, APX_INVALID_NAME_ERROR, next);
+        return NULL;
+      }
       next = result + 1; // Move past second '"' character
     }
     else
@@ -332,7 +337,10 @@ static uint8_t const *apx_signature_parser_parse_data_element(
       }
       else
       {
-        apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
+        if (self->error_code == APX_NO_ERROR)
+        {
+          apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
+        }
         return NULL;
       }
     }
@@ -353,7 +361,10 @@ static uint8_t const *apx_signature_parser_parse_data_element(
         }
         else
         {
-          apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
+          if (self->error_code == APX_NO_ERROR)
+          {
+            apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
+          }
           apx_signature_parser_state_delete(self->state);
           self->state = parent;
           return NULL;
@@ -437,6 +448,11 @@ static uint8_t const *apx_signature_parser_parse_type_reference(
       uint8_t const *result = bstr_match_pair(next, end, '"', '"', '\\');
       if (result > next)
       {
+        if (!apx_parser_base_is_valid_scoped_name(next + 1, result))
+        {
+          apx_signature_parser_set_error(self, APX_INVALID_NAME_ERROR, next);
+          return NULL;
+        }
         apx_error_t rc = apx_data_element_set_type_ref_name_bstr(self->state->data_element, next + 1, result);
         if (rc != APX_NO_ERROR)
         {

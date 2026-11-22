@@ -131,7 +131,7 @@ void apx_istream_close(apx_istream_t *self)
 
 void apx_istream_write(apx_istream_t *self, uint8_t const *chunk, uint32_t chunk_len)
 {
-  if ((self != NULL) && (chunk != NULL) && (chunk_len != 0u))
+  if ((self != NULL) && (self->last_error == APX_NO_ERROR) && (chunk != NULL) && (chunk_len != 0u))
   {
     const uint8_t *buffer_begin;
     const uint8_t *buffer_end;

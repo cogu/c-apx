@@ -238,6 +238,7 @@ apx_error_t apx_parser_parse_bstr(apx_parser_t *self, uint8_t const *begin, uint
   {
     size_t text_size = end - begin;
     parser_reset(self);
+    apx_istream_reset(self->stream);
     apx_istream_open(self->stream);
     if (text_size > 0u)
     {
@@ -283,7 +284,11 @@ static void state_clear(apx_parse_state_t *self)
 static apx_error_t state_make_node(apx_parse_state_t *self, uint8_t const *name_begin, uint8_t const *name_end)
 {
   char node_name[APX_MAX_NAME_LEN + 1];
-  size_t name_size = name_end - name_begin;
+  size_t name_size = (size_t)(name_end - name_begin);
+  if (!apx_parser_base_is_valid_name(name_begin, name_end))
+  {
+    return APX_INVALID_NAME_ERROR;
+  }
   if (name_size > APX_MAX_NAME_LEN)
   {
     return APX_NAME_TOO_LONG_ERROR;
@@ -302,7 +307,11 @@ static apx_error_t state_make_node(apx_parse_state_t *self, uint8_t const *name_
 static apx_error_t state_make_data_type(apx_parse_state_t *self, uint8_t const *name_begin, uint8_t const *name_end)
 {
   char node_name[APX_MAX_NAME_LEN + 1];
-  size_t name_size = name_end - name_begin;
+  size_t name_size = (size_t)(name_end - name_begin);
+  if (!apx_parser_base_is_valid_scoped_name(name_begin, name_end))
+  {
+    return APX_INVALID_NAME_ERROR;
+  }
   if (name_size > APX_MAX_NAME_LEN)
   {
     return APX_NAME_TOO_LONG_ERROR;
@@ -320,7 +329,11 @@ static apx_error_t state_make_data_type(apx_parse_state_t *self, uint8_t const *
 static apx_error_t state_make_provide_port(apx_parse_state_t *self, uint8_t const *name_begin, uint8_t const *name_end)
 {
   char node_name[APX_MAX_NAME_LEN + 1];
-  size_t name_size = name_end - name_begin;
+  size_t name_size = (size_t)(name_end - name_begin);
+  if (!apx_parser_base_is_valid_scoped_name(name_begin, name_end))
+  {
+    return APX_INVALID_NAME_ERROR;
+  }
   if (name_size > APX_MAX_NAME_LEN)
   {
     return APX_NAME_TOO_LONG_ERROR;
@@ -338,7 +351,11 @@ static apx_error_t state_make_provide_port(apx_parse_state_t *self, uint8_t cons
 static apx_error_t state_make_require_port(apx_parse_state_t *self, uint8_t const *name_begin, uint8_t const *name_end)
 {
   char node_name[APX_MAX_NAME_LEN + 1];
-  size_t name_size = name_end - name_begin;
+  size_t name_size = (size_t)(name_end - name_begin);
+  if (!apx_parser_base_is_valid_scoped_name(name_begin, name_end))
+  {
+    return APX_INVALID_NAME_ERROR;
+  }
   if (name_size > APX_MAX_NAME_LEN)
   {
     return APX_NAME_TOO_LONG_ERROR;
@@ -524,6 +541,7 @@ static apx_error_t parser_on_close(void *arg)
       {
         parser_set_error(self, result, apx_node_get_last_error_line(node));
       }
+      return result;
     }
     else
     {
@@ -539,6 +557,11 @@ static apx_error_t parser_on_new_line(void *arg, const char *line_begin, const c
   if (self != NULL)
   {
     self->state.lineno++;
+    if (!apx_parser_base_is_valid_utf8((const uint8_t *)line_begin, (const uint8_t *)line_end))
+    {
+      parser_set_error(self, APX_PARSE_ERROR, (int32_t)self->state.lineno);
+      return APX_PARSE_ERROR;
+    }
     const char *comment_start = parser_find_comment_start(line_begin, line_end);
     const uint8_t *stripped_begin = NULL;
     const uint8_t *stripped_end = NULL;
