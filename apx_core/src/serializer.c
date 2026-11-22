@@ -77,6 +77,8 @@ static apx_error_t serializer_enter_new_child_state(apx_vm_serializer_t *self);
 static apx_error_t serializer_pack_scalar_value_internal(apx_vm_serializer_t *self);
 static apx_error_t serializer_pack_char_string(
   apx_vm_serializer_t *self, adt_str_t const *str, uint32_t max_target_size);
+static apx_error_t serializer_pack_latin1_string(
+  apx_vm_serializer_t *self, adt_str_t const *str, uint32_t max_target_size);
 
 
 // Internal API
@@ -988,7 +990,20 @@ static apx_error_t state_determine_array_length_from_value(apx_vm_write_state_t 
       if (ok)
       {
         assert(tmp != NULL);
-        self->array_len = adt_str_size(tmp);
+        if (self->type_code == APX_TYPE_CODE_CHAR)
+        {
+          int32_t len = adt_str_length(tmp);
+          if (len < 0)
+          {
+            adt_str_delete(tmp);
+            return APX_VALUE_CONVERSION_ERROR;
+          }
+          self->array_len = (uint32_t)len;
+        }
+        else
+        {
+          self->array_len = (uint32_t)adt_str_size(tmp);
+        }
         adt_str_delete(tmp);
       }
       else
@@ -1650,8 +1665,9 @@ static apx_error_t serializer_pack_string(apx_vm_serializer_t *self)
     switch (self->state->type_code)
     {
     case APX_TYPE_CODE_CHAR:
+      retval = serializer_pack_latin1_string(self, value, target_string_size);
+      break;
     case APX_TYPE_CODE_CHAR8:
-      // For now, treat char and char8 the same way. In the future we need to separate the two types.
       retval = serializer_pack_char_string(self, value, target_string_size);
       break;
     default:
@@ -1804,6 +1820,48 @@ static apx_error_t serializer_pack_char_string(
   if (required_string_size > 0u)
   {
     memcpy(self->buffer.next, adt_str_data(str), required_string_size);
+  }
+  return APX_NO_ERROR;
+}
+
+static apx_error_t serializer_pack_latin1_string(
+  apx_vm_serializer_t *self, adt_str_t const *str, uint32_t max_target_size)
+{
+  assert(self != NULL);
+  int32_t const raw_size = adt_str_size(str);
+  if (raw_size <= 0)
+  {
+    return APX_NO_ERROR;
+  }
+  uint8_t const *src = adt_str_data(str);
+  uint32_t src_idx = 0u;
+  uint32_t out_idx = 0u;
+  while (src_idx < (uint32_t)raw_size)
+  {
+    uint8_t const b0 = src[src_idx];
+    uint8_t latin1_byte = 0u;
+    if (b0 < 0x80u)
+    {
+      latin1_byte = b0;
+      src_idx += 1u;
+    }
+    else if (((b0 == 0xC2u) || (b0 == 0xC3u)) && ((src_idx + 1u) < (uint32_t)raw_size) &&
+      ((src[src_idx + 1u] & 0xC0u) == 0x80u))
+    {
+      uint32_t const cp = ((uint32_t)(b0 & 0x1Fu) << 6u) | (uint32_t)(src[src_idx + 1u] & 0x3Fu);
+      latin1_byte = (uint8_t)cp;
+      src_idx += 2u;
+    }
+    else
+    {
+      // Code point outside ISO-8859-1 (U+0000..U+00FF) or invalid UTF-8
+      return APX_VALUE_CONVERSION_ERROR;
+    }
+    if (out_idx >= max_target_size)
+    {
+      return APX_BUFFER_BOUNDARY_ERROR;
+    }
+    self->buffer.next[out_idx++] = latin1_byte;
   }
   return APX_NO_ERROR;
 }

@@ -1540,36 +1540,63 @@ static apx_error_t deserializer_unpack_string(apx_vm_deserializer_t *self)
   apx_error_t retval = state_init_scalar_value(self->state);
   if (retval == APX_NO_ERROR)
   {
-    bool is_dynamic = (self->state->dynamic_size_type != APX_SIZE_TYPE_NONE);
-    adt_str_t s;
-    uint32_t i;
-    uint8_t const *adjusted_next = self->buffer.next + (size_t)CHAR_SIZE * self->state->array_len;
-    adt_str_create(&s);
-    for (i = 0u; i < self->state->array_len; i++)
+    bool const is_dynamic = (self->state->dynamic_size_type != APX_SIZE_TYPE_NONE);
+    uint32_t const byte_len = self->state->array_len;
+    if ((size_t)(self->buffer.end - self->buffer.next) < (size_t)byte_len)
     {
-      if (self->buffer.next + CHAR_SIZE <= self->buffer.end)
+      return APX_BUFFER_BOUNDARY_ERROR;
+    }
+    uint8_t const *raw_begin = self->buffer.next;
+    uint8_t const *adjusted_next = raw_begin + byte_len;
+    uint32_t str_len = byte_len;
+    if (!is_dynamic)
+    {
+      for (uint32_t i = 0u; i < byte_len; i++)
       {
-        char c = (char)*self->buffer.next++;
-        if (!is_dynamic && c == '\0')
+        if (raw_begin[i] == 0u)
         {
-          self->buffer.next = adjusted_next;
+          str_len = i;
           break;
         }
-        else
+      }
+    }
+    self->buffer.next = adjusted_next;
+
+    adt_str_t s;
+    adt_str_create(&s);
+    if (self->state->type_code == APX_TYPE_CODE_CHAR)
+    {
+      // Latin-1 (ISO-8859-1): each byte maps directly to Unicode code point U+0000..U+00FF
+      for (uint32_t i = 0u; i < str_len; i++)
+      {
+        adt_error_t rc = adt_str_push_code_point(&s, (uint32_t)raw_begin[i]);
+        if (rc != ADT_NO_ERROR)
         {
-          adt_str_push(&s, c);
+          retval = (rc == ADT_MEM_ERROR) ? APX_MEM_ERROR : APX_VALUE_CONVERSION_ERROR;
+          break;
         }
       }
-      else
+    }
+    else if (self->state->type_code == APX_TYPE_CODE_CHAR8)
+    {
+      if (str_len > 0u)
       {
-        retval = APX_BUFFER_BOUNDARY_ERROR;
+        adt_error_t rc = adt_str_set_bstr(&s, raw_begin, raw_begin + str_len);
+        if (rc != ADT_NO_ERROR)
+        {
+          retval = (rc == ADT_MEM_ERROR) ? APX_MEM_ERROR : APX_VALUE_CONVERSION_ERROR;
+        }
       }
+    }
+    else
+    {
+      retval = APX_NOT_IMPLEMENTED_ERROR;
     }
     if (retval == APX_NO_ERROR)
     {
       dtl_sv_set_str(self->state->value.sv, &s);
-      adt_str_destroy(&s);
     }
+    adt_str_destroy(&s);
   }
   return retval;
 }
