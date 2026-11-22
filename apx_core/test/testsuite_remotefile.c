@@ -13,6 +13,7 @@
 //////////////////////////////////////////////////////////////////////////////
 #include "CuTest.h"
 #include "apx/error.h"
+#include "apx/file_info.h"
 #include "apx/remotefile.h"
 #include "pack.h"
 #include <assert.h>
@@ -48,6 +49,7 @@ static void test_stream_abort_cmd_encode_decode(CuTest *tc);
 static void test_compression_type_conversion(CuTest *tc);
 static void test_publish_compressed_file_cmd_encode_decode(CuTest *tc);
 static void test_publish_signed_compressed_file_cmd_encode_decode(CuTest *tc);
+static void test_decode_file_info_rejects_non_ascii_name(CuTest *tc);
 
 
 //////////////////////////////////////////////////////////////////////////////
@@ -84,6 +86,7 @@ CuSuite *testsuite_remotefile(void)
   SUITE_ADD_TEST(suite, test_compression_type_conversion);
   SUITE_ADD_TEST(suite, test_publish_compressed_file_cmd_encode_decode);
   SUITE_ADD_TEST(suite, test_publish_signed_compressed_file_cmd_encode_decode);
+  SUITE_ADD_TEST(suite, test_decode_file_info_rejects_non_ascii_name);
 
   return suite;
 }
@@ -861,4 +864,32 @@ static void test_publish_signed_compressed_file_cmd_encode_decode(CuTest *tc)
     tc, 0u, rmf_decode_publish_signed_compressed_file_cmd(buf, buf + encoded_size, &out_cmd, &decode_err));
   CuAssertIntEquals(tc, APX_INVALID_MSG_ERROR, decode_err);
   buf[120] = save_char;
+}
+
+static void test_decode_file_info_rejects_non_ascii_name(CuTest *tc)
+{
+  uint8_t buf[128];
+  rmf_file_info_t file_info;
+  rmf_file_info_t valid_info;
+  CuAssertIntEquals(
+    tc, APX_NO_ERROR, rmf_file_info_create(&file_info, 0u, 0u, "", RMF_FILE_TYPE_FIXED, RMF_DIGEST_TYPE_NONE, NULL));
+  CuAssertIntEquals(tc, APX_NO_ERROR,
+    rmf_file_info_create(&valid_info, 0u, 32u, "TestNode.apx", RMF_FILE_TYPE_FIXED, RMF_DIGEST_TYPE_NONE, NULL));
+
+  apx_size_t encoded = rmf_encode_publish_file_cmd(buf, sizeof(buf), &valid_info);
+  CuAssertTrue(tc, encoded > 48u);
+  CuAssertTrue(tc, rmf_decode_publish_file_cmd(buf, encoded, &file_info) > 48u);
+  CuAssertTrue(tc, rmf_file_info_name_ends_with(&file_info, ".apx"));
+
+  // Replace 'T' (offset 48) with non-ASCII 0xE4 (invalid UTF-8) -> rejected
+  buf[48] = 0xE4u;
+  CuAssertUIntEquals(tc, 0u, rmf_decode_publish_file_cmd(buf, encoded, &file_info));
+
+  // Replace offset 48..49 with valid UTF-8 0xC3 0xB6 ('ö') -> still rejected because RMF FileName is ASCII
+  buf[48] = 0xC3u;
+  buf[49] = 0xB6u;
+  CuAssertUIntEquals(tc, 0u, rmf_decode_publish_file_cmd(buf, encoded, &file_info));
+
+  rmf_file_info_destroy(&valid_info);
+  rmf_file_info_destroy(&file_info);
 }

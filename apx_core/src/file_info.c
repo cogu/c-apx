@@ -362,12 +362,16 @@ bool rmf_file_info_is_remote_address(rmf_file_info_t const *self)
 
 bool rmf_file_info_name_ends_with(rmf_file_info_t const *self, const char *suffix)
 {
-  if ((self != NULL) && (suffix != NULL) && (adt_str_size(&self->name) > 0))
+  if ((self != NULL) && (suffix != NULL))
   {
-    size_t str_len = adt_str_length(&self->name);
-    size_t suffix_len = strlen(suffix);
-    const char *name = rmf_file_info_name(self);
-    return (str_len >= suffix_len) && (name != NULL) && (strcmp(name + (str_len - suffix_len), suffix) == 0);
+    int32_t raw_len = adt_str_size(&self->name);
+    if (raw_len > 0)
+    {
+      size_t str_len = (size_t)raw_len;
+      size_t suffix_len = strlen(suffix);
+      const char *name = rmf_file_info_name(self);
+      return (str_len >= suffix_len) && (name != NULL) && (strcmp(name + (str_len - suffix_len), suffix) == 0);
+    }
   }
   return false;
 }

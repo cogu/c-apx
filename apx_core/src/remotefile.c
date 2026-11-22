@@ -1100,11 +1100,28 @@ static apx_size_t validate_compressed_cmd_header_and_name(uint8_t const *begin, 
   return total_cmd_size;
 }
 
+static bool is_printable_ascii_range(uint8_t const *begin, uint8_t const *end)
+{
+  if ((begin == NULL) || (end == NULL) || (begin >= end))
+  {
+    return false;
+  }
+  for (uint8_t const *p = begin; p < end; p++)
+  {
+    if ((*p < 0x20u) || (*p > 0x7Eu))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
 static uint8_t const *decode_file_info_name(uint8_t const *name_start, uint8_t const *end, rmf_file_info_t *file_info)
 {
   // Legacy peers may omit the null-terminator at end-of-message; reject stray bytes after a terminator.
   uint8_t const *result = bstr_find_byte(name_start, end, 0);
-  if ((result > name_start) && ((result == end) || ((result + 1u) == end)))
+  if ((result > name_start) && ((result == end) || ((result + 1u) == end)) &&
+    is_printable_ascii_range(name_start, result))
   {
     if (rmf_file_info_set_name_bstr(file_info, name_start, result) == APX_NO_ERROR)
     {

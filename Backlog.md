@@ -440,9 +440,9 @@ Logical-definition capture and structured rejection events are owned by item 16.
 
 ---
 
-## 22. Investigate Unicode (Non-ASCII) Characters in APX Definitions
+## 22. Investigate Unicode (Non-ASCII) Characters in APX Definitions (Completed)
 
-* **Status:** Proposed investigation; no current parser vulnerability has been established.
+* **Status:** Completed. Audited normative IDL v1.3 spec, `adt_str`, `bstr`, `dtl_json`, and `apx_core`; updated APX IDL v1.3 (`../apx`) with UTF-8 encoding rules, `Name` vs `ScopedName` (`/` and `.` separators for port/type names), and JSON-style `StringLiteral` escapes; hardened `adt_str`, `bstr`, `dtl_json`, and `apx_core` parser/VM/RemoteFile handling with unit and integration regression tests.
 * Check how the APX definition parser handles Unicode encoded as UTF-8 in node, port, and type names, quoted strings, and other definition fields. Compare accepted and rejected input with the normative APX IDL specifications before deciding on the intended behavior.
 * Test non-ASCII characters at the beginning and within lines, malformed UTF-8, and multibyte sequences split across input chunks.
 * Verify that unsupported or malformed input produces an explicit parsing error without assertion failures, infinite loops, or loss of server availability, and that incomplete input is buffered safely.
