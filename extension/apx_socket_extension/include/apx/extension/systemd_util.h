@@ -19,14 +19,14 @@ extern "C"
 #define SD_LISTEN_FDS_START 3
 
 /**
-   * Checks for file descriptors passed by systemd socket activation.
-   *
-   * Inspects LISTEN_PID and LISTEN_FDS environment variables without requiring libsystemd.
-   *
-   * @param unset_environment If non-zero, unsets LISTEN_PID and LISTEN_FDS upon reading.
-   * @return Number of inherited file descriptors starting at SD_LISTEN_FDS_START (3), or 0 if none.
-   */
-  int apx_sd_listen_fds(int unset_environment);
+ * Checks for file descriptors passed by systemd socket activation.
+ *
+ * Inspects LISTEN_PID and LISTEN_FDS environment variables without requiring libsystemd.
+ *
+ * @param unset_environment If non-zero, unsets LISTEN_PID and LISTEN_FDS upon reading.
+ * @return Number of inherited file descriptors starting at SD_LISTEN_FDS_START (3), or 0 if none.
+ */
+int apx_sd_listen_fds(int unset_environment);
 
 #ifdef __cplusplus
 }
