@@ -12,6 +12,7 @@
 // INCLUDES
 //////////////////////////////////////////////////////////////////////////////
 #include "apx/client_connection.h"
+#include "apx/cfg.h"
 #include "apx/client.h"
 #include "apx/client_internal.h"
 #include "apx/file.h"
@@ -564,9 +565,17 @@ static uint8_t const *parse_message(apx_client_connection_t *self, uint8_t const
     else
     {
       uint8_t const *msg_data = result;
-      msg_end = msg_data + msg_size;
-      if (msg_end <= end)
+      uint32_t const max_msg_size =
+        self->is_greeting_accepted ? (uint32_t)APX_MAX_MESSAGE_SIZE : (uint32_t)APX_MAX_GREETING_RESPONSE_SIZE;
+      if (msg_size > max_msg_size)
       {
+        *error_code = APX_MSG_TOO_LARGE_ERROR;
+        return NULL;
+      }
+      size_t const remaining = (size_t)(end - msg_data);
+      if ((size_t)msg_size <= remaining)
+      {
+        msg_end = msg_data + msg_size;
         if (self->is_greeting_accepted)
         {
           *error_code = apx_connection_base_message_received(&self->base, msg_data, msg_size);
@@ -593,7 +602,7 @@ static uint8_t const *parse_message(apx_client_connection_t *self, uint8_t const
         // Message not complete, try again later
         if (msg_size_hint != NULL)
         {
-          *msg_size_hint = (apx_size_t)((msg_data - begin) + msg_size);
+          *msg_size_hint = (apx_size_t)((size_t)(msg_data - begin) + (size_t)msg_size);
         }
         return begin;
       }

@@ -12,6 +12,7 @@
 // INCLUDES
 //////////////////////////////////////////////////////////////////////////////
 #include "CuTest.h"
+#include "apx/cfg.h"
 #include "apx/numheader.h"
 #include "apx/server_test_connection.h"
 #include "pack.h"
@@ -51,6 +52,7 @@ static void test_monitor_connection_type_is_parsed_from_greeting_header(CuTest *
 static void test_event_connection_type_is_parsed_from_greeting_header(CuTest *tc);
 static void test_accept_header_is_sent_when_new_greeting_format_is_seen(CuTest *tc);
 static void test_msg_size_hint_returned_for_partial_message(CuTest *tc);
+static void test_oversized_greeting_and_message_rejected(CuTest *tc);
 static void test_port_count_files_published_for_apx13_node(CuTest *tc);
 static void test_server_files_wait_when_provide_file_published_after_definition(CuTest *tc);
 static void test_incomplete_initial_provide_data_sends_nack(CuTest *tc);
@@ -93,6 +95,7 @@ CuSuite *testsuite_apx_server_connection(void)
   SUITE_ADD_TEST(suite, test_event_connection_type_is_parsed_from_greeting_header);
   SUITE_ADD_TEST(suite, test_accept_header_is_sent_when_new_greeting_format_is_seen);
   SUITE_ADD_TEST(suite, test_msg_size_hint_returned_for_partial_message);
+  SUITE_ADD_TEST(suite, test_oversized_greeting_and_message_rejected);
   SUITE_ADD_TEST(suite, test_port_count_files_published_for_apx13_node);
   SUITE_ADD_TEST(suite, test_server_files_wait_when_provide_file_published_after_definition);
   SUITE_ADD_TEST(suite, test_incomplete_initial_provide_data_sends_nack);
@@ -891,7 +894,24 @@ static void test_msg_size_hint_returned_for_partial_message(CuTest *tc)
   CuAssertPtrNotNull(tc, connection);
   apx_connection_base_start((apx_connection_base_t *)connection);
 
-   /* Encode a message header declaring payload size of 1000 bytes, but only provide a partial buffer */
+  /* Pre-handshake: partial greeting within APX_MAX_GREETING_SIZE returns msg_size_hint */
+  uint8_t greeting_buf[16];
+  memset(greeting_buf, 'A', sizeof(greeting_buf));
+  uint32_t const expected_greeting_size = 64u;
+  int32_t const greeting_hdr_size =
+    numheader_encode32(greeting_buf, (int32_t)sizeof(greeting_buf), expected_greeting_size);
+  CuAssertTrue(tc, greeting_hdr_size > 0);
+  apx_size_t parse_len = 0u;
+  apx_size_t msg_size_hint = 0u;
+  int result = apx_server_connection_on_data_received(&connection->base, greeting_buf, 5u, &parse_len, &msg_size_hint);
+  CuAssertIntEquals(tc, 0, result);
+  CuAssertUIntEquals(tc, 0u, parse_len);
+  CuAssertUIntEquals(tc, (apx_size_t)greeting_hdr_size + expected_greeting_size, msg_size_hint);
+
+  /* Complete greeting handshake, then verify partial post-handshake message returns msg_size_hint */
+  CuAssertUIntEquals(tc, APX_NO_ERROR, apx_server_test_connection_send_greeting_header(connection));
+  apx_server_test_connection_run(connection);
+
   uint8_t buffer[16];
   memset(buffer, 0, sizeof(buffer));
   uint32_t expected_payload_size = 1000u;
@@ -899,16 +919,84 @@ static void test_msg_size_hint_returned_for_partial_message(CuTest *tc)
   CuAssertTrue(tc, header_size > 0);
   apx_size_t total_expected = (apx_size_t)header_size + expected_payload_size;
 
-  apx_size_t parse_len = 0u;
-  apx_size_t msg_size_hint = 0u;
+  parse_len = 0u;
+  msg_size_hint = 0u;
 
-   /* Provide only 10 bytes (header + partial payload) */
-  int result = apx_server_connection_on_data_received(&connection->base, buffer, 10u, &parse_len, &msg_size_hint);
+  /* Provide only 10 bytes (header + partial payload) */
+  result = apx_server_connection_on_data_received(&connection->base, buffer, 10u, &parse_len, &msg_size_hint);
   CuAssertIntEquals(tc, 0, result);
   CuAssertUIntEquals(tc, 0u, parse_len);
   CuAssertUIntEquals(tc, total_expected, msg_size_hint);
 
   apx_server_test_connection_delete(connection);
+}
+
+static void test_oversized_greeting_and_message_rejected(CuTest *tc)
+{
+  uint8_t buf[16];
+  apx_size_t parse_len = 0u;
+  apx_size_t msg_size_hint = 0u;
+
+  /* 1. Empty 0-byte greeting is rejected cleanly without crashing */
+  apx_server_test_connection_t *conn = apx_server_test_connection_new();
+  CuAssertPtrNotNull(tc, conn);
+  apx_connection_base_start((apx_connection_base_t *)conn);
+  buf[0] = 0u;
+  CuAssertIntEquals(tc, -1, apx_server_connection_on_data_received(&conn->base, buf, 1u, &parse_len, &msg_size_hint));
+  CuAssertIntEquals(tc, APX_INVALID_HEADER_ERROR, apx_server_connection_get_last_error(&conn->base));
+  CuAssertUIntEquals(tc, 0u, msg_size_hint);
+  apx_server_test_connection_delete(conn);
+
+  /* 2. Greeting exceeding APX_MAX_GREETING_SIZE (and bogus 0x7FFFFFFF header) rejected before msg_size_hint */
+  uint32_t const bad_greeting_sizes[2] = {(uint32_t)APX_MAX_GREETING_SIZE + 1u, NUMHEADER32_MAX_NUM_LONG};
+  for (size_t i = 0u; i < 2u; i++)
+  {
+    conn = apx_server_test_connection_new();
+    CuAssertPtrNotNull(tc, conn);
+    apx_connection_base_start((apx_connection_base_t *)conn);
+    memset(buf, 0, sizeof(buf));
+    int32_t const hdr_len = numheader_encode32(buf, (int32_t)sizeof(buf), bad_greeting_sizes[i]);
+    CuAssertIntEquals(tc, 4, hdr_len);
+    parse_len = 99u;
+    msg_size_hint = 99u;
+    CuAssertIntEquals(tc, -1,
+      apx_server_connection_on_data_received(&conn->base, buf, (apx_size_t)hdr_len, &parse_len, &msg_size_hint));
+    CuAssertIntEquals(tc, APX_MSG_TOO_LARGE_ERROR, apx_server_connection_get_last_error(&conn->base));
+    CuAssertUIntEquals(tc, 0u, msg_size_hint);
+    apx_server_test_connection_delete(conn);
+  }
+
+  /* 3. Post-handshake: exact APX_MAX_MESSAGE_SIZE partial frame is permitted */
+  conn = apx_server_test_connection_new();
+  CuAssertPtrNotNull(tc, conn);
+  apx_connection_base_start((apx_connection_base_t *)conn);
+  CuAssertUIntEquals(tc, APX_NO_ERROR, apx_server_test_connection_send_greeting_header(conn));
+  apx_server_test_connection_run(conn);
+  memset(buf, 0, sizeof(buf));
+  int32_t hdr_len = numheader_encode32(buf, (int32_t)sizeof(buf), (uint32_t)APX_MAX_MESSAGE_SIZE);
+  CuAssertIntEquals(tc, 4, hdr_len);
+  parse_len = 99u;
+  msg_size_hint = 0u;
+  CuAssertIntEquals(
+    tc, 0, apx_server_connection_on_data_received(&conn->base, buf, (apx_size_t)hdr_len, &parse_len, &msg_size_hint));
+  CuAssertUIntEquals(tc, 0u, parse_len);
+  CuAssertUIntEquals(tc, (apx_size_t)hdr_len + (apx_size_t)APX_MAX_MESSAGE_SIZE, msg_size_hint);
+
+  /* 4. Post-handshake: message exceeding APX_MAX_MESSAGE_SIZE (and 0x7FFFFFFF) rejected with msg_size_hint == 0 */
+  uint32_t const bad_msg_sizes[2] = {(uint32_t)APX_MAX_MESSAGE_SIZE + 1u, NUMHEADER32_MAX_NUM_LONG};
+  for (size_t i = 0u; i < 2u; i++)
+  {
+    memset(buf, 0, sizeof(buf));
+    hdr_len = numheader_encode32(buf, (int32_t)sizeof(buf), bad_msg_sizes[i]);
+    CuAssertIntEquals(tc, 4, hdr_len);
+    parse_len = 99u;
+    msg_size_hint = 99u;
+    CuAssertIntEquals(tc, -1,
+      apx_server_connection_on_data_received(&conn->base, buf, (apx_size_t)hdr_len, &parse_len, &msg_size_hint));
+    CuAssertIntEquals(tc, APX_MSG_TOO_LARGE_ERROR, apx_server_connection_get_last_error(&conn->base));
+    CuAssertUIntEquals(tc, 0u, msg_size_hint);
+  }
+  apx_server_test_connection_delete(conn);
 }
 
 static void test_port_count_files_published_for_apx13_node(CuTest *tc)

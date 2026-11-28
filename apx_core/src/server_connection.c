@@ -12,6 +12,7 @@
 // INCLUDES
 //////////////////////////////////////////////////////////////////////////////
 #include "apx/server_connection.h"
+#include "apx/cfg.h"
 #include "apx/event.h"
 #include "apx/file.h"
 #include "apx/numheader.h"
@@ -1052,11 +1053,25 @@ static uint8_t const *parse_message(apx_server_connection_t *self, uint8_t const
     else
     {
       uint8_t const *msg_data = result;
-      msg_end = msg_data + msg_size;
-
-      if (msg_end <= end)
+      apx_connection_state_t const state = apx_server_connection_get_connection_state(self);
+      uint32_t const max_msg_size =
+        (state == APX_CONNECTION_STATE_ACCEPTED) ? (uint32_t)APX_MAX_MESSAGE_SIZE : (uint32_t)APX_MAX_GREETING_SIZE;
+      if (msg_size > max_msg_size)
       {
-        apx_connection_state_t const state = apx_server_connection_get_connection_state(self);
+        *error_code = APX_MSG_TOO_LARGE_ERROR;
+        if (self->parent != NULL)
+        {
+          apx_server_log(self->parent, APX_LOG_LEVEL_WARNING, "[%u] Oversized %s rejected (%u bytes > limit %u bytes)",
+            self->base.connection_id, (state == APX_CONNECTION_STATE_ACCEPTED) ? "message" : "greeting", msg_size,
+            max_msg_size);
+        }
+        return NULL;
+      }
+
+      size_t const remaining = (size_t)(end - msg_data);
+      if ((size_t)msg_size <= remaining)
+      {
+        msg_end = msg_data + msg_size;
         if (state == APX_CONNECTION_STATE_ACCEPTED)
         {
           *error_code = apx_connection_base_message_received(&self->base, msg_data, msg_size);
@@ -1069,22 +1084,27 @@ static uint8_t const *parse_message(apx_server_connection_t *self, uint8_t const
           }
           else
           {
+            if (*error_code == APX_NO_ERROR)
+            {
+              *error_code = APX_INVALID_HEADER_ERROR;
+            }
             fprintf(stderr, "[SERVER-CONNECTION] Failed to parse greeting message\n");
             return NULL;
           }
         }
         else
         {
+          *error_code = APX_INVALID_STATE_ERROR;
           fprintf(stderr, "[SERVER-CONNECTION] Invalid state detected\n");
           return NULL;
         }
       }
       else
       {
-            // Message not complete, try again later
+        // Message not complete, try again later
         if (msg_size_hint != NULL)
         {
-          *msg_size_hint = (apx_size_t)((msg_data - begin) + msg_size);
+          *msg_size_hint = (apx_size_t)((size_t)(msg_data - begin) + (size_t)msg_size);
         }
         return begin;
       }

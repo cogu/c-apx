@@ -229,7 +229,15 @@ static msocket_error_t socket_data_notification(void *arg, void *socket, const u
     return MSOCKET_INVALID_ARGUMENT_ERROR;
   }
   int retval = apx_server_connection_on_data_received(&self->base, data, num_bytes, consumed_bytes, msg_size_hint);
-  return (retval == 0) ? MSOCKET_NO_ERROR : MSOCKET_GENERIC_ERROR;
+  if (retval != 0)
+  {
+    if (self->base.parent != NULL)
+    {
+      apx_server_detach_connection(self->base.parent, &self->base);
+    }
+    return MSOCKET_GENERIC_ERROR;
+  }
+  return MSOCKET_NO_ERROR;
 }
 
 static void connection_close(apx_tls_server_connection_t *self)

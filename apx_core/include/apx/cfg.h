@@ -25,6 +25,18 @@
 # define APX_MAX_FILE_SIZE 0x1000000 // 16MB
 #endif
 
+#ifndef APX_MAX_GREETING_SIZE
+# define APX_MAX_GREETING_SIZE 127u // Maximum client greeting payload size (normative RMFP 1.0/1.1 limit)
+#endif
+
+#ifndef APX_MAX_GREETING_RESPONSE_SIZE
+# define APX_MAX_GREETING_RESPONSE_SIZE (1024u + 4u) // Maximum server greeting response (Control Area + 4-byte address)
+#endif
+
+#ifndef APX_MAX_MESSAGE_SIZE
+# define APX_MAX_MESSAGE_SIZE (APX_MAX_FILE_SIZE + 4u) // Maximum single RMFP message payload (16MB + 4-byte address)
+#endif
+
 #ifndef APX_PORT_ID_TYPE
 # define APX_PORT_ID_TYPE uint32_t // valid selections are: uint8_t, uint16_t and uint32_t. uint32_t is default
 #endif
@@ -32,7 +44,7 @@
 #define APX_MAX_TAG_STR_SIZE 255
 
 #ifndef APX_PORT_COUNT_TYPE
-# define APX_PORT_COUNT_TYPE uint16_t  // Using uint8_t or uint16_t is recommended
+# define APX_PORT_COUNT_TYPE uint16_t // Using uint8_t or uint16_t is recommended
 # define APX_PORT_COUNT_MAX UINT16_MAX // This define must match limit of selected data type APX_PORT_COUNT_TYPE
 #endif
 
