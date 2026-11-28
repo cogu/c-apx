@@ -50,7 +50,7 @@ static uint8_t const *apx_attribute_parser_parse_integer_literal(
   uint8_t const *next, uint8_t const *end, bool unary_minus, dtl_sv_t *sv);
 static uint8_t const *apx_attribute_parser_parse_string_literal(uint8_t const *begin, uint8_t const *end, dtl_sv_t *sv);
 static uint8_t const *apx_attribute_parser_parse_array_length(
-  uint8_t const *begin, uint8_t const *end, uint32_t *length);
+  apx_attribute_parser_t *self, uint8_t const *begin, uint8_t const *end, uint32_t *length);
 static uint8_t const *apx_attribute_parser_parse_value_table(
   apx_attribute_parser_t *self, uint8_t const *begin, uint8_t const *end, apx_value_table_t **vt);
 static uint8_t const *apx_attribute_parser_parse_rational_scaling(
@@ -239,11 +239,16 @@ uint8_t const *apx_attribute_parser_parse_port_attributes(
   apx_attribute_parser_t *self, uint8_t const *begin, uint8_t const *end, apx_port_attributes_t *attr)
 {
   uint8_t const *next = begin;
-  if ((end < begin) || (begin == NULL) || (end == NULL))
+  if ((self == NULL) || (end < begin) || (begin == NULL) || (end == NULL))
   {
-    apx_attribute_parser_set_error(self, APX_INVALID_ARGUMENT_ERROR, NULL);
+    if (self != NULL)
+    {
+      apx_attribute_parser_set_error(self, APX_INVALID_ARGUMENT_ERROR, NULL);
+    }
     return NULL;
   }
+  self->last_error = APX_NO_ERROR;
+  self->error_next = NULL;
   while (next < end)
   {
     next = bstr_lstrip(next, end);
@@ -261,7 +266,14 @@ uint8_t const *apx_attribute_parser_parse_port_attributes(
       }
       if (*next == ',')
       {
-        next++;
+        uint8_t const *comma = next;
+        next = bstr_lstrip(next + 1, end);
+        if (next == end)
+        {
+          apx_attribute_parser_set_error(self, APX_PARSE_ERROR, comma);
+          next = NULL;
+          break;
+        }
       }
       else
       {
@@ -272,6 +284,11 @@ uint8_t const *apx_attribute_parser_parse_port_attributes(
     }
     else
     {
+      if (self->last_error == APX_NO_ERROR)
+      {
+        apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
+      }
+      next = NULL;
       break;
     }
   }
@@ -282,11 +299,16 @@ uint8_t const *apx_attribute_parser_parse_type_attributes(
   apx_attribute_parser_t *self, uint8_t const *begin, uint8_t const *end, apx_type_attributes_t *attr)
 {
   uint8_t const *next = begin;
-  if ((end < begin) || (begin == NULL) || (end == NULL))
+  if ((self == NULL) || (end < begin) || (begin == NULL) || (end == NULL))
   {
-    apx_attribute_parser_set_error(self, APX_INVALID_ARGUMENT_ERROR, begin);
+    if (self != NULL)
+    {
+      apx_attribute_parser_set_error(self, APX_INVALID_ARGUMENT_ERROR, begin);
+    }
     return NULL;
   }
+  self->last_error = APX_NO_ERROR;
+  self->error_next = NULL;
   while (next < end)
   {
     next = bstr_lstrip(next, end);
@@ -304,7 +326,14 @@ uint8_t const *apx_attribute_parser_parse_type_attributes(
       }
       if (*next == ',')
       {
-        next++;
+        uint8_t const *comma = next;
+        next = bstr_lstrip(next + 1, end);
+        if (next == end)
+        {
+          apx_attribute_parser_set_error(self, APX_PARSE_ERROR, comma);
+          next = NULL;
+          break;
+        }
       }
       else
       {
@@ -315,6 +344,11 @@ uint8_t const *apx_attribute_parser_parse_type_attributes(
     }
     else
     {
+      if (self->last_error == APX_NO_ERROR)
+      {
+        apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
+      }
+      next = NULL;
       break;
     }
   }
@@ -518,7 +552,7 @@ static uint8_t const *apx_attribute_parser_parse_single_port_attribute(
       attr->is_parameter = true;
       break;
     case APX_ATTRIBUTE_PARSE_TYPE_QUEUE_LENGTH:
-      result = apx_attribute_parser_parse_array_length(next + 1, end, &attr->queue_length);
+      result = apx_attribute_parser_parse_array_length(self, next + 1, end, &attr->queue_length);
       break;
     default:
       apx_attribute_parser_set_error(self, APX_INTERNAL_ERROR, NULL);
@@ -667,6 +701,7 @@ POST_VALUE_HANDLER:
       next = bstr_lstrip(next, end);
       if (next >= end)
       {
+        apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
         return NULL;
       }
       c = *next;
@@ -674,6 +709,7 @@ POST_VALUE_HANDLER:
       {
         if (!apx_attribute_parser_push_value_to_parent(self))
         {
+          apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
           return NULL;
         }
       }
@@ -700,12 +736,14 @@ POST_VALUE_HANDLER:
         }
         else
         {
+          apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next - 1);
           return NULL;
         }
       }
       else
       {
             // unexpected character
+        apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
         return NULL;
       }
     }
@@ -766,6 +804,7 @@ static uint8_t const *apx_attribute_parser_parse_scalar(
       }
       else if (result == NULL)
       {
+        apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
         return NULL;
       }
     }
@@ -784,11 +823,13 @@ static uint8_t const *apx_attribute_parser_parse_scalar(
         }
         else if (result == NULL)
         {
+          apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
           return NULL;
         }
       }
       else
       {
+        apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
         return NULL; // Nothing after the minus sign?
       }
     }
@@ -804,6 +845,7 @@ static uint8_t const *apx_attribute_parser_parse_scalar(
       }
       else if (result == NULL)
       {
+        apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
         return NULL;
       }
     }
@@ -855,13 +897,14 @@ static uint8_t const *apx_attribute_parser_parse_string_literal(uint8_t const *b
 }
 
 static uint8_t const *apx_attribute_parser_parse_array_length(
-  uint8_t const *begin, uint8_t const *end, uint32_t *length)
+  apx_attribute_parser_t *self, uint8_t const *begin, uint8_t const *end, uint32_t *length)
 {
   uint8_t const *next = begin;
   if (next < end)
   {
-    if (*next++ == '[')
+    if (*next == '[')
     {
+      next++;
       next = bstr_lstrip(next, end);
       if (next < end)
       {
@@ -871,28 +914,17 @@ static uint8_t const *apx_attribute_parser_parse_array_length(
           next = bstr_lstrip(result, end);
           if (next < end)
           {
-            if (*next++ == ']')
+            if (*next == ']')
             {
-              return next;
-            }
-            else
-            {
-              return NULL;
+              return next + 1;
             }
           }
         }
-        else
-        {
-          return NULL;
-        }
       }
     }
-    else
-    {
-      return NULL;
-    }
   }
-  return begin;
+  apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
+  return NULL;
 }
 
 static uint8_t const *apx_attribute_parser_parse_value_table(
@@ -902,10 +934,12 @@ static uint8_t const *apx_attribute_parser_parse_value_table(
   if (next < end)
   {
     apx_attribute_parser_value_table_state_t state;
-    if (*next++ != '(')
+    if (*next != '(')
     {
+      apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
+    next++;
     apx_attribute_parser_value_table_state_create(&state);
 
     while (next < end)
@@ -923,7 +957,6 @@ static uint8_t const *apx_attribute_parser_parse_value_table(
       }
       else
       {
-        next = NULL;
         break;
       }
       next = bstr_lstrip(next, end);
@@ -955,13 +988,15 @@ static uint8_t const *apx_attribute_parser_parse_value_table(
       }
     }
       // This is the error path, we should not normally end up here.
-    if (self->error_next == NULL)
+    if (self->last_error == APX_NO_ERROR)
     {
       apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
     }
     apx_attribute_parser_value_table_state_destroy(&state);
+    return NULL;
   }
-  return begin; // not enough characters in stream
+  apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
+  return NULL;
 }
 
 static uint8_t const *apx_attribute_parser_parse_rational_scaling(
@@ -971,10 +1006,12 @@ static uint8_t const *apx_attribute_parser_parse_rational_scaling(
   if (next < end)
   {
     apx_attribute_parser_rational_scaling_state_t state;
-    if (*next++ != '(')
+    if (*next != '(')
     {
+      apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
+    next++;
     apx_attribute_parser_rational_scaling_state_create(&state);
     while (next < end)
     {
@@ -992,7 +1029,6 @@ static uint8_t const *apx_attribute_parser_parse_rational_scaling(
       }
       else
       {
-        next = NULL;
         break;
       }
       next = bstr_lstrip(next, end);
@@ -1024,13 +1060,15 @@ static uint8_t const *apx_attribute_parser_parse_rational_scaling(
       }
     }
       // This is the error path, we should not normally end up here.
-    if (self->error_next == NULL)
+    if (self->last_error == APX_NO_ERROR)
     {
       apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
     }
     apx_attribute_parser_rational_scaling_state_destroy(&state);
+    return NULL;
   }
-  return begin; // not enough characters in stream
+  apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
+  return NULL;
 }
 
 static uint8_t const *apx_attribute_parser_parse_value_table_arg(
@@ -1072,7 +1110,7 @@ static uint8_t const *apx_attribute_parser_parse_value_table_arg(
     switch (arg_type)
     {
     case APX_ARGUMENT_TYPE_INVALID:
-      next = NULL;
+      result = NULL;
       break;
     case APX_ARGUMENT_TYPE_INTEGER_LITERAL:
       if (vts->num_count == 0)
@@ -1100,7 +1138,8 @@ static uint8_t const *apx_attribute_parser_parse_value_table_arg(
       {
         if (!apx_parser_base_is_valid_name(next + 1, result))
         {
-          apx_attribute_parser_set_error(self, APX_INVALID_NAME_ERROR, next);
+          uint8_t const *bad_char = apx_parser_base_find_invalid_name_char(next + 1, result);
+          apx_attribute_parser_set_error(self, APX_INVALID_NAME_ERROR, (bad_char != NULL) ? bad_char : next);
           return NULL;
         }
         adt_str_t *str = adt_str_new_bstr(next + 1, result);
@@ -1209,6 +1248,14 @@ static uint8_t const *apx_attribute_parser_parse_rational_scaling_arg(apx_attrib
     break;
     default:
       result = NULL;
+    }
+    if ((result == NULL) || (result == next))
+    {
+      if (self->last_error == APX_NO_ERROR)
+      {
+        apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
+      }
+      return NULL;
     }
     next = result;
     rss->arg_index++;

@@ -491,6 +491,24 @@ int32_t apx_client_get_error_line(apx_client_t *self)
   return -1;
 }
 
+int32_t apx_client_get_error_column(apx_client_t const *self)
+{
+  if (self != NULL)
+  {
+    return apx_node_manager_get_error_column(self->node_manager);
+  }
+  return -1;
+}
+
+adt_str_t *apx_client_format_parse_error(apx_client_t const *self, char const *file_name)
+{
+  if (self != NULL)
+  {
+    return apx_node_manager_format_parse_error(self->node_manager, file_name);
+  }
+  return NULL;
+}
+
 int32_t apx_client_num_warnings(apx_client_t const *self)
 {
   if (self != NULL)

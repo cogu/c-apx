@@ -73,6 +73,16 @@ static void test_parse_v12_warnings_retained_on_subsequent_error(CuTest *tc);
 static void test_parse_scoped_names_and_strict_identifiers(CuTest *tc);
 static void test_parse_utf8_string_literals_and_escapes(CuTest *tc);
 static void test_parse_invalid_utf8_and_chunked_streaming(CuTest *tc);
+static void test_error_column_invalid_type_specifier(CuTest *tc);
+static void test_error_column_unmatched_delimiters_in_records(CuTest *tc);
+static void test_error_column_exceeding_max_psg_len(CuTest *tc);
+static void test_error_column_malformed_attributes_and_stray_chars(CuTest *tc);
+static void test_error_column_utf8_and_diagnostic_format(CuTest *tc);
+static void test_error_diagnostics_unmatched_delimiters_in_records(CuTest *tc);
+static void test_error_diagnostics_invalid_type_specifier_and_indentation(CuTest *tc);
+static void test_error_diagnostics_signature_too_long(CuTest *tc);
+static void test_error_diagnostics_malformed_attributes_and_stray_chars(CuTest *tc);
+static void test_error_diagnostics_utf8_column_and_finalize_error(CuTest *tc);
 
 //////////////////////////////////////////////////////////////////////////////
 // GLOBAL VARIABLES
@@ -127,6 +137,16 @@ CuSuite *testsuite_apx_parser(void)
   SUITE_ADD_TEST(suite, test_parse_scoped_names_and_strict_identifiers);
   SUITE_ADD_TEST(suite, test_parse_utf8_string_literals_and_escapes);
   SUITE_ADD_TEST(suite, test_parse_invalid_utf8_and_chunked_streaming);
+  SUITE_ADD_TEST(suite, test_error_column_invalid_type_specifier);
+  SUITE_ADD_TEST(suite, test_error_column_unmatched_delimiters_in_records);
+  SUITE_ADD_TEST(suite, test_error_column_exceeding_max_psg_len);
+  SUITE_ADD_TEST(suite, test_error_column_malformed_attributes_and_stray_chars);
+  SUITE_ADD_TEST(suite, test_error_column_utf8_and_diagnostic_format);
+  SUITE_ADD_TEST(suite, test_error_diagnostics_unmatched_delimiters_in_records);
+  SUITE_ADD_TEST(suite, test_error_diagnostics_invalid_type_specifier_and_indentation);
+  SUITE_ADD_TEST(suite, test_error_diagnostics_signature_too_long);
+  SUITE_ADD_TEST(suite, test_error_diagnostics_malformed_attributes_and_stray_chars);
+  SUITE_ADD_TEST(suite, test_error_diagnostics_utf8_column_and_finalize_error);
 
   return suite;
 }
@@ -1508,6 +1528,458 @@ static void test_parse_invalid_utf8_and_chunked_streaming(CuTest *tc)
   apx_istream_close(&stream);
   CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_get_last_error(&parser));
   CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+}
+
+static void test_error_column_invalid_type_specifier(CuTest *tc)
+{
+  apx_parser_t parser;
+  apx_istream_t stream;
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+
+  const char *apx_text = "APX/1.3\n"
+                         "N\"TestNode\"\n"
+                         "P\"Sig\"Z\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, apx_text));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 7, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, 6, apx_parser_get_error_offset(&parser));
+  CuAssertStrEquals(tc, "P\"Sig\"Z", apx_parser_get_error_line_text(&parser));
+  adt_str_t *diag = apx_parser_format_error(&parser, "node.apx");
+  CuAssertPtrNotNull(tc, diag);
+  CuAssertStrEquals(tc,
+    "node.apx:3:7: error: Parse error\n"
+    "    P\"Sig\"Z\n"
+    "          ^\n",
+    adt_str_cstr(diag));
+  adt_str_delete(diag);
+
+  // Leading whitespace is preserved in column/offset calculations
+  const char *indented = "APX/1.3\n"
+                         "N\"TestNode\"\n"
+                         "  P\"Sig\"Z\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, indented));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 9, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, 8, apx_parser_get_error_offset(&parser));
+  CuAssertStrEquals(tc, "  P\"Sig\"Z", apx_parser_get_error_line_text(&parser));
+  diag = apx_parser_format_error(&parser, "indented.apx");
+  CuAssertPtrNotNull(tc, diag);
+  CuAssertStrEquals(tc,
+    "indented.apx:3:9: error: Parse error\n"
+    "      P\"Sig\"Z\n"
+    "            ^\n",
+    adt_str_cstr(diag));
+  adt_str_delete(diag);
+
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+}
+
+static void test_error_column_unmatched_delimiters_in_records(CuTest *tc)
+{
+  apx_parser_t parser;
+  apx_istream_t stream;
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+
+  // Missing outer closing brace in nested record
+  const char *unclosed_brace = "APX/1.3\n"
+                               "N\"TestNode\"\n"
+                               "P\"Rec\"{\"Outer\"{\"A\"C\"B\"S}\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, unclosed_brace));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 25, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, 24, apx_parser_get_error_offset(&parser));
+
+  // Unmatched array bracket inside record field
+  const char *unclosed_bracket = "APX/1.3\n"
+                                 "N\"TestNode\"\n"
+                                 "P\"Rec\"{\"A\"C[10\"B\"S}\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, unclosed_bracket));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 15, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, 14, apx_parser_get_error_offset(&parser));
+
+  // Unmatched limit parenthesis inside record field
+  const char *unclosed_paren = "APX/1.3\n"
+                               "N\"TestNode\"\n"
+                               "P\"Rec\"{\"A\"C(0,7\"B\"S}\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, unclosed_paren));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 16, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, 15, apx_parser_get_error_offset(&parser));
+
+  // Unclosed opening brace at end of line
+  const char *dangling_brace = "APX/1.3\n"
+                               "N\"TestNode\"\n"
+                               "P\"Rec\"{\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, dangling_brace));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 8, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, 7, apx_parser_get_error_offset(&parser));
+
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+}
+
+static void test_error_column_exceeding_max_psg_len(CuTest *tc)
+{
+  adt_str_t *doc = adt_str_new_cstr("APX/1.3\nN\"LongNode\"\nP\"Big\"{");
+  int i = 0;
+  while (adt_str_length(doc) < (APX_MAX_PSG_LEN + 64))
+  {
+    char field[32];
+    snprintf(field, sizeof(field), "\"f%d\"C", i++);
+    adt_str_append_cstr(doc, field);
+  }
+  adt_str_append_cstr(doc, "}\n");
+
+  apx_parser_t parser;
+  apx_istream_t stream;
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+
+  CuAssertIntEquals(tc, APX_LENGTH_ERROR, apx_parser_parse_cstr(&parser, adt_str_cstr(doc)));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 7, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, 6, apx_parser_get_error_offset(&parser));
+
+  adt_str_t *diag = apx_parser_format_error(&parser, "long.apx");
+  CuAssertPtrNotNull(tc, diag);
+  CuAssertPtrNotNull(tc, strstr(adt_str_cstr(diag), "long.apx:3:7: error: Length error\n"));
+  CuAssertPtrNotNull(tc, strstr(adt_str_cstr(diag), "...\n          ^\n"));
+  adt_str_delete(diag);
+
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+  adt_str_delete(doc);
+}
+
+static void test_error_column_malformed_attributes_and_stray_chars(CuTest *tc)
+{
+  apx_parser_t parser;
+  apx_istream_t stream;
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+
+  // Stray characters after version
+  CuAssertIntEquals(tc, APX_STRAY_CHARACTERS_AFTER_PARSE_ERROR, apx_parser_parse_cstr(&parser, "APX/1.3extra\n"));
+  CuAssertIntEquals(tc, 1, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 8, apx_parser_get_error_column(&parser));
+
+  // Stray characters after node name
+  CuAssertIntEquals(
+    tc, APX_STRAY_CHARACTERS_AFTER_PARSE_ERROR, apx_parser_parse_cstr(&parser, "APX/1.3\nN\"Test\"junk\n"));
+  CuAssertIntEquals(tc, 2, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 8, apx_parser_get_error_column(&parser));
+
+  // Stray characters after data signature
+  CuAssertIntEquals(
+    tc, APX_STRAY_CHARACTERS_AFTER_PARSE_ERROR, apx_parser_parse_cstr(&parser, "APX/1.3\nN\"Test\"\nP\"Sig\"Cextra\n"));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 8, apx_parser_get_error_column(&parser));
+
+  // Invalid second port attribute after comma
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, "APX/1.3\nN\"Test\"\nP\"Sig\"C:=1,BAD\n"));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 12, apx_parser_get_error_column(&parser));
+
+  // Unclosed initializer list
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, "APX/1.3\nN\"Test\"\nP\"Sig\"C:={1, 2\n"));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 15, apx_parser_get_error_column(&parser));
+
+  // Trailing comma in port attributes
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, "APX/1.3\nN\"Test\"\nP\"Sig\"C:=1,\n"));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 11, apx_parser_get_error_column(&parser));
+
+  // Missing attribute after colon
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, "APX/1.3\nN\"Test\"\nP\"Sig\"C:\n"));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 8, apx_parser_get_error_column(&parser));
+
+  // Malformed second type attribute
+  CuAssertIntEquals(
+    tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, "APX/1.3\nN\"Test\"\nT\"MyT\"C:VT(0,\"Ok\"),BAD\n"));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 20, apx_parser_get_error_column(&parser));
+
+  // Malformed rational scaling argument
+  CuAssertIntEquals(
+    tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, "APX/1.3\nN\"Test\"\nT\"MyT\"C:RS(0,10,0,1,bad,\"u\")\n"));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 21, apx_parser_get_error_column(&parser));
+
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+}
+
+static void test_error_column_utf8_and_diagnostic_format(CuTest *tc)
+{
+  apx_parser_t parser;
+  apx_istream_t stream;
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+
+  // Valid parse produces no error and NULL diagnostic
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_parser_parse_cstr(&parser, "APX/1.3\nN\"Ok\"\n"));
+  CuAssertIntEquals(tc, 0, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, -1, apx_parser_get_error_offset(&parser));
+  CuAssertPtrEquals(tc, NULL, (void *)apx_parser_get_error_line_text(&parser));
+  CuAssertPtrEquals(tc, NULL, (void *)apx_parser_format_error(&parser, "ok.apx"));
+  apx_node_delete(apx_parser_take_last_node(&parser));
+
+  // UTF-8 string before invalid attribute: 2-byte 'ö' counts as 1 column but 2 byte offsets
+  const char *utf8_err = "APX/1.3\n"
+                         "N\"Test\"\n"
+                         "P\"Msg\"A[16]:=\"Hej Malm\xC3\xB6\",BAD\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, utf8_err));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 26, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, 26, apx_parser_get_error_offset(&parser));
+
+  adt_str_t *diag = apx_parser_format_error(&parser, NULL);
+  CuAssertPtrNotNull(tc, diag);
+  CuAssertStrEquals(tc,
+    "<input>:3:26: error: Parse error\n"
+    "    P\"Msg\"A[16]:=\"Hej Malm\xC3\xB6\",BAD\n"
+    "                             ^\n",
+    adt_str_cstr(diag));
+  adt_str_delete(diag);
+
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+}
+
+static void test_error_diagnostics_unmatched_delimiters_in_records(CuTest *tc)
+{
+  apx_parser_t parser;
+  apx_istream_t stream;
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+
+  // Unmatched closing brace in nested record:
+  // Col:     1234567890123456789012345678901
+  // Line 3:  P"Rec"{"A"C"Inner"{"B"S"C"L}
+  const char *unclosed_brace = "APX/1.3\n"
+                               "N\"TestNode\"\n"
+                               "P\"Rec\"{\"A\"C\"Inner\"{\"B\"S\"C\"L}\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, unclosed_brace));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 29, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, 28, apx_parser_get_error_offset(&parser));
+  CuAssertStrEquals(tc, "P\"Rec\"{\"A\"C\"Inner\"{\"B\"S\"C\"L}", apx_parser_get_error_line_text(&parser));
+  adt_str_t *formatted = apx_parser_format_error(&parser, "rec.apx");
+  CuAssertPtrNotNull(tc, formatted);
+  CuAssertStrEquals(tc,
+    "rec.apx:3:29: error: Parse error\n"
+    "    P\"Rec\"{\"A\"C\"Inner\"{\"B\"S\"C\"L}\n"
+    "                                ^\n",
+    adt_str_cstr(formatted));
+  adt_str_delete(formatted);
+
+  // Unmatched array bracket inside nested record:
+  // Col:     12345678901234567890123456
+  // Line 3:  P"Rec"{"A"C[10"B"S}
+  const char *unclosed_bracket = "APX/1.3\n"
+                                 "N\"TestNode\"\n"
+                                 "P\"Rec\"{\"A\"C[10\"B\"S}\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, unclosed_bracket));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 15, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, 14, apx_parser_get_error_offset(&parser));
+
+  // Unmatched limit parenthesis inside record:
+  // Col:     12345678901234567890123456
+  // Line 3:  P"Rec"{"A"C(0,7"B"S}
+  const char *unclosed_paren = "APX/1.3\n"
+                               "N\"TestNode\"\n"
+                               "P\"Rec\"{\"A\"C(0,7\"B\"S}\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, unclosed_paren));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 16, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, 15, apx_parser_get_error_offset(&parser));
+
+  // Lone opening brace at end of line:
+  const char *lone_brace = "APX/1.3\n"
+                           "N\"TestNode\"\n"
+                           "P\"Rec\"{\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, lone_brace));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 8, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, 7, apx_parser_get_error_offset(&parser));
+
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+}
+
+static void test_error_diagnostics_invalid_type_specifier_and_indentation(CuTest *tc)
+{
+  apx_parser_t parser;
+  apx_istream_t stream;
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+
+  // Leading whitespace is preserved when computing 1-based column and formatting caret
+  // Col:     123456789012345678
+  // Line 3:    P"BadType"Z:=0
+  const char *apx_text = "APX/1.3\n"
+                         "N\"TestNode\"\n"
+                         "  P\"BadType\"Z:=0\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, apx_text));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 13, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, 12, apx_parser_get_error_offset(&parser));
+  CuAssertStrEquals(tc, "  P\"BadType\"Z:=0", apx_parser_get_error_line_text(&parser));
+  adt_str_t *formatted = apx_parser_format_error(&parser, "bad_type.apx");
+  CuAssertPtrNotNull(tc, formatted);
+  CuAssertStrEquals(tc,
+    "bad_type.apx:3:13: error: Parse error\n"
+    "      P\"BadType\"Z:=0\n"
+    "                ^\n",
+    adt_str_cstr(formatted));
+  adt_str_delete(formatted);
+
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+}
+
+static void test_error_diagnostics_signature_too_long(CuTest *tc)
+{
+  adt_str_t *apx = adt_str_new_cstr("APX/1.3\nN\"LongSig\"\nP\"Big\"{");
+  CuAssertPtrNotNull(tc, apx);
+  int i = 0;
+  while (adt_str_length(apx) < (APX_MAX_PSG_LEN + 64))
+  {
+    char field[32];
+    snprintf(field, sizeof(field), "\"f%d\"C", i++);
+    adt_str_append_cstr(apx, field);
+  }
+  adt_str_append_cstr(apx, "}\n");
+
+  apx_parser_t parser;
+  apx_istream_t stream;
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+  CuAssertIntEquals(tc, APX_LENGTH_ERROR, apx_parser_parse_cstr(&parser, adt_str_cstr(apx)));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  // P"Big"{ -> '{' is at offset 6, 1-based column 7
+  CuAssertIntEquals(tc, 7, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, 6, apx_parser_get_error_offset(&parser));
+  adt_str_t *formatted = apx_parser_format_error(&parser, "long.apx");
+  CuAssertPtrNotNull(tc, formatted);
+  CuAssertPtrNotNull(tc, strstr(adt_str_cstr(formatted), "long.apx:3:7: error: Length error\n"));
+  CuAssertPtrNotNull(tc, strstr(adt_str_cstr(formatted), "...\n    "));
+  CuAssertPtrNotNull(tc, strstr(adt_str_cstr(formatted), "          ^\n"));
+  adt_str_delete(formatted);
+
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+  adt_str_delete(apx);
+}
+
+static void test_error_diagnostics_malformed_attributes_and_stray_chars(CuTest *tc)
+{
+  apx_parser_t parser;
+  apx_istream_t stream;
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+
+  // Stray characters after data signature
+  // Col:     12345678901234
+  // Line 3:  P"Sig"C extra
+  const char *stray_sig = "APX/1.3\nN\"Node\"\nP\"Sig\"C extra\n";
+  CuAssertIntEquals(tc, APX_STRAY_CHARACTERS_AFTER_PARSE_ERROR, apx_parser_parse_cstr(&parser, stray_sig));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 8, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, 7, apx_parser_get_error_offset(&parser));
+
+  // Stray characters after node declaration
+  // Col:     1234567890123
+  // Line 2:  N"Node" extra
+  const char *stray_node = "APX/1.3\nN\"Node\" extra\n";
+  CuAssertIntEquals(tc, APX_STRAY_CHARACTERS_AFTER_PARSE_ERROR, apx_parser_parse_cstr(&parser, stray_node));
+  CuAssertIntEquals(tc, 2, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 8, apx_parser_get_error_column(&parser));
+
+  // Malformed second port attribute
+  // Col:     123456789012345
+  // Line 3:  P"Sig"C:=1,BAD
+  const char *bad_second_attr = "APX/1.3\nN\"Node\"\nP\"Sig\"C:=1,BAD\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, bad_second_attr));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 12, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, 11, apx_parser_get_error_offset(&parser));
+
+  // Unclosed initializer list
+  // Col:     1234567890123456789
+  // Line 3:  P"Arr"C[2]:={1, 2
+  const char *unclosed_init = "APX/1.3\nN\"Node\"\nP\"Arr\"C[2]:={1, 2\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, unclosed_init));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 18, apx_parser_get_error_column(&parser));
+
+  // Malformed type attribute (invalid VT argument)
+  // Col:     12345678901234567890123456
+  // Line 3:  T"Spd"S:VT(0,"Off",99)
+  const char *bad_vt = "APX/1.3\nN\"Node\"\nT\"Spd\"S:VT(0,\"Off\",99)\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, bad_vt));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 20, apx_parser_get_error_column(&parser));
+
+  // Malformed RS argument
+  // Col:     123456789012345678901234567890
+  // Line 3:  T"Spd"S:RS(0,10,0,bad,1,"m")
+  const char *bad_rs = "APX/1.3\nN\"Node\"\nT\"Spd\"S:RS(0,10,0,bad,1,\"m\")\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, bad_rs));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 19, apx_parser_get_error_column(&parser));
+
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+}
+
+static void test_error_diagnostics_utf8_column_and_finalize_error(CuTest *tc)
+{
+  apx_parser_t parser;
+  apx_istream_t stream;
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+
+  // UTF-8 multibyte char before error: "ä" is 2 bytes (0xC3 0xA4) but 1 character column
+  // Chars:  P " M s g " A [ 8 ] : = " ä " , B A D
+  // Cols:   1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7
+  // Bytes:  0 1 2 3 4 5 6 7 8 9 0 1 2 3,4 5 6 7 (B is at byte 17, col 17)
+  const char *utf8_attr_err = "APX/1.3\nN\"Node\"\nP\"Msg\"A[8]:=\"\xC3\xA4\",BAD\n";
+  CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_parser_parse_cstr(&parser, utf8_attr_err));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 17, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, 17, apx_parser_get_error_offset(&parser));
+  adt_str_t *formatted = apx_parser_format_error(&parser, NULL);
+  CuAssertPtrNotNull(tc, formatted);
+  CuAssertStrEquals(tc,
+    "<input>:3:17: error: Parse error\n"
+    "    P\"Msg\"A[8]:=\"\xC3\xA4\",BAD\n"
+    "                    ^\n",
+    adt_str_cstr(formatted));
+  adt_str_delete(formatted);
+
+  // Finalize-time error has line number but no column/caret
+  const char *bad_type_ref = "APX/1.3\nN\"Node\"\nP\"Speed\"T[\"MissingType\"]\n";
+  CuAssertIntEquals(tc, APX_INVALID_TYPE_REF_ERROR, apx_parser_parse_cstr(&parser, bad_type_ref));
+  CuAssertIntEquals(tc, 3, apx_parser_get_error_line(&parser));
+  CuAssertIntEquals(tc, 0, apx_parser_get_error_column(&parser));
+  CuAssertIntEquals(tc, -1, apx_parser_get_error_offset(&parser));
+  CuAssertPtrEquals(tc, NULL, (void *)apx_parser_get_error_line_text(&parser));
+  formatted = apx_parser_format_error(&parser, "missing.apx");
+  CuAssertPtrNotNull(tc, formatted);
+  CuAssertStrEquals(tc, "missing.apx:3: error: Invalid type reference\n", adt_str_cstr(formatted));
+  adt_str_delete(formatted);
 
   apx_parser_destroy(&parser);
   apx_istream_destroy(&stream);

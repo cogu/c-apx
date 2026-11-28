@@ -162,6 +162,32 @@ int32_t apx_connection_get_last_error_line(apx_connection_t *self)
   return -1;
 }
 
+int32_t apx_connection_get_last_error_column(apx_connection_t *self)
+{
+  if (self != NULL)
+  {
+    int32_t column;
+    MUTEX_LOCK(self->mutex);
+    column = apx_client_get_error_column(self->client);
+    MUTEX_UNLOCK(self->mutex);
+    return column;
+  }
+  return -1;
+}
+
+adt_str_t *apx_connection_format_parse_error(apx_connection_t *self, char const *file_name)
+{
+  if (self != NULL)
+  {
+    adt_str_t *diagnostic;
+    MUTEX_LOCK(self->mutex);
+    diagnostic = apx_client_format_parse_error(self->client, file_name);
+    MUTEX_UNLOCK(self->mutex);
+    return diagnostic;
+  }
+  return NULL;
+}
+
 int32_t apx_connection_num_warnings(apx_connection_t *self)
 {
   if (self != NULL)

@@ -15,6 +15,7 @@
 #include "adt_str.h"
 #include "apx/cfg.h"
 #include "apx/parser_base.h"
+#include "apx/util.h"
 #include "bstr.h"
 #include <assert.h>
 #include <malloc.h>
@@ -37,15 +38,17 @@ static apx_error_t state_make_node(apx_parse_state_t *self, uint8_t const *name_
 static apx_error_t state_make_data_type(apx_parse_state_t *self, uint8_t const *name_begin, uint8_t const *name_end);
 static apx_error_t state_make_provide_port(apx_parse_state_t *self, uint8_t const *name_begin, uint8_t const *name_end);
 static apx_error_t state_make_require_port(apx_parse_state_t *self, uint8_t const *name_begin, uint8_t const *name_end);
-static apx_error_t state_parse_data_signature(
-  apx_parse_state_t *self, apx_signature_parser_t *parser, uint8_t const *begin, uint8_t const *end);
-static apx_error_t state_parse_type_attributes(
-  apx_parse_state_t *self, apx_attribute_parser_t *parser, uint8_t const *begin, uint8_t const *end);
-static apx_error_t state_parse_port_attributes(
-  apx_parse_state_t *self, apx_attribute_parser_t *parser, uint8_t const *begin, uint8_t const *end);
+static apx_error_t state_parse_data_signature(apx_parse_state_t *self, apx_signature_parser_t *parser,
+  uint8_t const *begin, uint8_t const *end, uint8_t const **error_pos);
+static apx_error_t state_parse_type_attributes(apx_parse_state_t *self, apx_attribute_parser_t *parser,
+  uint8_t const *begin, uint8_t const *end, uint8_t const **error_pos);
+static apx_error_t state_parse_port_attributes(apx_parse_state_t *self, apx_attribute_parser_t *parser,
+  uint8_t const *begin, uint8_t const *end, uint8_t const **error_pos);
 
 static void parser_clear_error(apx_parser_t *self);
 static void parser_set_error(apx_parser_t *self, apx_error_t error_code, int32_t error_line);
+static void parser_set_error_at(apx_parser_t *self, apx_error_t error_code, int32_t error_line,
+  uint8_t const *raw_begin, uint8_t const *raw_end, uint8_t const *error_pos);
 static apx_error_t parser_add_warning(apx_parser_t *self, int32_t line_number, const char *message);
 static bool is_version_before_1_3(int32_t major_version, int32_t minor_version);
 static apx_error_t parser_check_data_element_warnings(apx_parser_t *self, apx_data_element_t const *element);
@@ -55,11 +58,16 @@ static apx_error_t parser_on_open(void *arg);
 static apx_error_t parser_on_close(void *arg);
 static apx_error_t parser_on_new_line(void *arg, const char *line_begin, const char *line_end);
 static const char *parser_find_comment_start(const char *begin, const char *end);
-static apx_error_t parser_accept_version_line(apx_parser_t *self, uint8_t const *begin, uint8_t const *end);
-static apx_error_t parser_accept_node_declaration(apx_parser_t *self, uint8_t const *begin, uint8_t const *end);
-static apx_error_t parser_accept_type_or_port_declaration(apx_parser_t *self, uint8_t const *begin, uint8_t const *end);
-static apx_error_t parser_accept_type_declaration(apx_parser_t *self, uint8_t const *begin, uint8_t const *end);
-static apx_error_t parser_accept_port_declaration(apx_parser_t *self, uint8_t const *begin, uint8_t const *end);
+static apx_error_t parser_accept_version_line(
+  apx_parser_t *self, uint8_t const *begin, uint8_t const *end, uint8_t const **error_pos);
+static apx_error_t parser_accept_node_declaration(
+  apx_parser_t *self, uint8_t const *begin, uint8_t const *end, uint8_t const **error_pos);
+static apx_error_t parser_accept_type_or_port_declaration(
+  apx_parser_t *self, uint8_t const *begin, uint8_t const *end, uint8_t const **error_pos);
+static apx_error_t parser_accept_type_declaration(
+  apx_parser_t *self, uint8_t const *begin, uint8_t const *end, uint8_t const **error_pos);
+static apx_error_t parser_accept_port_declaration(
+  apx_parser_t *self, uint8_t const *begin, uint8_t const *end, uint8_t const **error_pos);
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE VARIABLES
@@ -73,6 +81,7 @@ void apx_parser_create(apx_parser_t *self, apx_istream_t *stream)
   if ((self != NULL) && (stream != NULL))
   {
     apx_istream_handler_t handler;
+    self->error_line_text = NULL;
     adt_ary_create(&self->warnings, apx_parser_warning_vdelete);
     state_init(&self->state);
     parser_clear_error(self);
@@ -88,6 +97,8 @@ void apx_parser_destroy(apx_parser_t *self)
 {
   if (self != NULL)
   {
+    free(self->error_line_text);
+    self->error_line_text = NULL;
     state_clear(&self->state);
     adt_ary_destroy(&self->warnings);
     apx_attribute_parser_destroy(&self->attribute_parser);
@@ -141,6 +152,159 @@ int32_t apx_parser_get_error_line(apx_parser_t *self)
     return self->last_error_line;
   }
   return -1;
+}
+
+int32_t apx_parser_get_error_column(apx_parser_t const *self)
+{
+  if (self != NULL)
+  {
+    return self->error_column;
+  }
+  return -1;
+}
+
+int32_t apx_parser_get_error_offset(apx_parser_t const *self)
+{
+  if (self != NULL)
+  {
+    return self->error_offset;
+  }
+  return -1;
+}
+
+char const *apx_parser_get_error_line_text(apx_parser_t const *self)
+{
+  if (self != NULL)
+  {
+    return self->error_line_text;
+  }
+  return NULL;
+}
+
+adt_str_t *apx_parser_format_error(apx_parser_t const *self, char const *file_name)
+{
+  if ((self == NULL) || (self->last_error == APX_NO_ERROR))
+  {
+    return NULL;
+  }
+  char const *source = ((file_name != NULL) && (file_name[0] != '\0')) ? file_name : "<input>";
+  char const *desc = apx_strerror(self->last_error);
+  adt_str_t *out = adt_str_new();
+  if (out == NULL)
+  {
+    return NULL;
+  }
+  char header[512];
+  if ((self->last_error_line > 0) && (self->error_column > 0))
+  {
+    snprintf(header, sizeof(header), "%s:%d:%d: error: %s\n", source, (int)self->last_error_line,
+      (int)self->error_column, desc);
+  }
+  else if (self->last_error_line > 0)
+  {
+    snprintf(header, sizeof(header), "%s:%d: error: %s\n", source, (int)self->last_error_line, desc);
+  }
+  else
+  {
+    snprintf(header, sizeof(header), "%s: error: %s\n", source, desc);
+  }
+  if (adt_str_append_cstr(out, header) != ADT_NO_ERROR)
+  {
+    adt_str_delete(out);
+    return NULL;
+  }
+  if ((self->error_line_text != NULL) && (self->error_column > 0) && (self->error_offset >= 0))
+  {
+    size_t const max_snippet_bytes = 256u;
+    size_t const line_len = strlen(self->error_line_text);
+    size_t const err_off = ((size_t)self->error_offset <= line_len) ? (size_t)self->error_offset : line_len;
+    size_t slice_start = 0u;
+    size_t slice_end = line_len;
+    bool prefix_ellipsis = false;
+    bool suffix_ellipsis = false;
+    if (line_len > max_snippet_bytes)
+    {
+      if (err_off <= 200u)
+      {
+        slice_end = max_snippet_bytes;
+        suffix_ellipsis = true;
+      }
+      else
+      {
+        slice_start = err_off - 120u;
+        while ((slice_start < err_off) && ((((uint8_t)self->error_line_text[slice_start]) & 0xC0u) == 0x80u))
+        {
+          slice_start++;
+        }
+        prefix_ellipsis = (slice_start > 0u);
+        slice_end = slice_start + max_snippet_bytes;
+        if (slice_end < line_len)
+        {
+          suffix_ellipsis = true;
+        }
+        else
+        {
+          slice_end = line_len;
+        }
+      }
+      while ((slice_end > slice_start) && (slice_end < line_len) &&
+        ((((uint8_t)self->error_line_text[slice_end]) & 0xC0u) == 0x80u))
+      {
+        slice_end--;
+      }
+    }
+    if (adt_str_append_cstr(out, "    ") != ADT_NO_ERROR)
+    {
+      adt_str_delete(out);
+      return NULL;
+    }
+    if (prefix_ellipsis && (adt_str_append_cstr(out, "...") != ADT_NO_ERROR))
+    {
+      adt_str_delete(out);
+      return NULL;
+    }
+    if ((slice_end > slice_start) &&
+      (adt_str_append_bstr(out, (uint8_t const *)self->error_line_text + slice_start,
+         (uint8_t const *)self->error_line_text + slice_end) != ADT_NO_ERROR))
+    {
+      adt_str_delete(out);
+      return NULL;
+    }
+    if (suffix_ellipsis && (adt_str_append_cstr(out, "...") != ADT_NO_ERROR))
+    {
+      adt_str_delete(out);
+      return NULL;
+    }
+    if (adt_str_append_cstr(out, "\n    ") != ADT_NO_ERROR)
+    {
+      adt_str_delete(out);
+      return NULL;
+    }
+    if (prefix_ellipsis && (adt_str_append_cstr(out, "   ") != ADT_NO_ERROR))
+    {
+      adt_str_delete(out);
+      return NULL;
+    }
+    for (size_t i = slice_start; i < err_off; ++i)
+    {
+      uint8_t const ch = (uint8_t)self->error_line_text[i];
+      if ((ch & 0xC0u) == 0x80u)
+      {
+        continue;
+      }
+      if (adt_str_push(out, (ch == '\t') ? '\t' : ' ') != ADT_NO_ERROR)
+      {
+        adt_str_delete(out);
+        return NULL;
+      }
+    }
+    if (adt_str_append_cstr(out, "^\n") != ADT_NO_ERROR)
+    {
+      adt_str_delete(out);
+      return NULL;
+    }
+  }
+  return out;
 }
 
 apx_parser_warning_t *apx_parser_warning_new(int32_t line_number, const char *message)
@@ -370,11 +534,15 @@ static apx_error_t state_make_require_port(apx_parse_state_t *self, uint8_t cons
   return APX_NO_ERROR;
 }
 
-static apx_error_t state_parse_data_signature(
-  apx_parse_state_t *self, apx_signature_parser_t *parser, uint8_t const *begin, uint8_t const *end)
+static apx_error_t state_parse_data_signature(apx_parse_state_t *self, apx_signature_parser_t *parser,
+  uint8_t const *begin, uint8_t const *end, uint8_t const **error_pos)
 {
   if ((size_t)(end - begin) > APX_MAX_PSG_LEN)
   {
+    if (error_pos != NULL)
+    {
+      *error_pos = begin;
+    }
     return APX_LENGTH_ERROR;
   }
   uint8_t const *result = apx_signature_parser_parse_data_signature(parser, begin, end);
@@ -387,15 +555,19 @@ static apx_error_t state_parse_data_signature(
     }
     else
     {
+      if (error_pos != NULL)
+      {
+        *error_pos = result;
+      }
       return APX_STRAY_CHARACTERS_AFTER_PARSE_ERROR;
     }
     return APX_NO_ERROR;
   }
-  return apx_signature_parser_get_last_error(parser, NULL);
+  return apx_signature_parser_get_last_error(parser, error_pos);
 }
 
-static apx_error_t state_parse_type_attributes(
-  apx_parse_state_t *self, apx_attribute_parser_t *parser, uint8_t const *begin, uint8_t const *end)
+static apx_error_t state_parse_type_attributes(apx_parse_state_t *self, apx_attribute_parser_t *parser,
+  uint8_t const *begin, uint8_t const *end, uint8_t const **error_pos)
 {
   assert(self->data_type != NULL);
   uint8_t const *result =
@@ -404,11 +576,11 @@ static apx_error_t state_parse_type_attributes(
   {
     return APX_NO_ERROR;
   }
-  return apx_attribute_parser_get_last_error(parser, NULL);
+  return apx_attribute_parser_get_last_error(parser, error_pos);
 }
 
-static apx_error_t state_parse_port_attributes(
-  apx_parse_state_t *self, apx_attribute_parser_t *parser, uint8_t const *begin, uint8_t const *end)
+static apx_error_t state_parse_port_attributes(apx_parse_state_t *self, apx_attribute_parser_t *parser,
+  uint8_t const *begin, uint8_t const *end, uint8_t const **error_pos)
 {
   assert(self->port != NULL);
   uint8_t const *result =
@@ -417,7 +589,7 @@ static apx_error_t state_parse_port_attributes(
   {
     return APX_NO_ERROR;
   }
-  return apx_attribute_parser_get_last_error(parser, NULL);
+  return apx_attribute_parser_get_last_error(parser, error_pos);
 }
 
 static void parser_reset(apx_parser_t *self)
@@ -430,13 +602,62 @@ static void parser_clear_error(apx_parser_t *self)
 {
   self->last_error = APX_NO_ERROR;
   self->last_error_line = 0;
+  self->error_column = 0;
+  self->error_offset = -1;
+  free(self->error_line_text);
+  self->error_line_text = NULL;
   adt_ary_clear(&self->warnings);
 }
 
 static void parser_set_error(apx_parser_t *self, apx_error_t error_code, int32_t error_line)
 {
+  parser_set_error_at(self, error_code, error_line, NULL, NULL, NULL);
+}
+
+static void parser_set_error_at(apx_parser_t *self, apx_error_t error_code, int32_t error_line,
+  uint8_t const *raw_begin, uint8_t const *raw_end, uint8_t const *error_pos)
+{
   self->last_error = error_code;
   self->last_error_line = error_line;
+  free(self->error_line_text);
+  self->error_line_text = NULL;
+  if ((raw_begin != NULL) && (raw_end != NULL) && (raw_begin <= raw_end))
+  {
+    if ((error_pos == NULL) || (error_pos < raw_begin))
+    {
+      error_pos = raw_begin;
+    }
+    else if (error_pos > raw_end)
+    {
+      error_pos = raw_end;
+    }
+    self->error_offset = (int32_t)(error_pos - raw_begin);
+    int32_t column = 1;
+    for (uint8_t const *p = raw_begin; p < error_pos; ++p)
+    {
+      if ((*p & 0xC0u) != 0x80u)
+      {
+        column++;
+      }
+    }
+    self->error_column = column;
+    size_t const line_len = (size_t)(raw_end - raw_begin);
+    char *copy = (char *)malloc(line_len + 1u);
+    if (copy != NULL)
+    {
+      for (size_t i = 0u; i < line_len; ++i)
+      {
+        copy[i] = (raw_begin[i] == 0x00u) ? '?' : (char)raw_begin[i];
+      }
+      copy[line_len] = '\0';
+      self->error_line_text = copy;
+    }
+  }
+  else
+  {
+    self->error_column = 0;
+    self->error_offset = -1;
+  }
 }
 
 static apx_error_t parser_add_warning(apx_parser_t *self, int32_t line_number, const char *message)
@@ -556,48 +777,52 @@ static apx_error_t parser_on_new_line(void *arg, const char *line_begin, const c
   apx_parser_t *self = (apx_parser_t *)arg;
   if (self != NULL)
   {
+    uint8_t const *raw_begin = (uint8_t const *)line_begin;
+    uint8_t const *raw_end = (uint8_t const *)line_end;
     self->state.lineno++;
-    if (!apx_parser_base_is_valid_utf8((const uint8_t *)line_begin, (const uint8_t *)line_end))
+    uint8_t const *bad_utf8 = apx_parser_base_find_invalid_utf8(raw_begin, raw_end);
+    if (bad_utf8 != NULL)
     {
-      parser_set_error(self, APX_PARSE_ERROR, (int32_t)self->state.lineno);
+      parser_set_error_at(self, APX_PARSE_ERROR, (int32_t)self->state.lineno, raw_begin, raw_end, bad_utf8);
       return APX_PARSE_ERROR;
     }
     const char *comment_start = parser_find_comment_start(line_begin, line_end);
     const uint8_t *stripped_begin = NULL;
     const uint8_t *stripped_end = NULL;
-    bstr_strip((const uint8_t *)line_begin, (const uint8_t *)comment_start, &stripped_begin, &stripped_end);
+    bstr_strip(raw_begin, (const uint8_t *)comment_start, &stripped_begin, &stripped_end);
     line_begin = (const char *)stripped_begin;
     line_end = (const char *)stripped_end;
     size_t line_length = (size_t)(line_end - line_begin);
     apx_error_t retval = APX_NO_ERROR;
     if (line_length > 0u)
     {
+      uint8_t const *error_pos = stripped_begin;
       switch (self->state.accept_next)
       {
       case APX_DEFINITION_SECTION_VERSION:
-        retval = parser_accept_version_line(self, (uint8_t *const)line_begin, (uint8_t *const)line_end);
+        retval = parser_accept_version_line(self, stripped_begin, stripped_end, &error_pos);
         break;
       case APX_DEFINITION_SECTION_NODE:
-        retval = parser_accept_node_declaration(self, (uint8_t *const)line_begin, (uint8_t *const)line_end);
+        retval = parser_accept_node_declaration(self, stripped_begin, stripped_end, &error_pos);
         break;
       case APX_DEFINITION_SECTION_TYPE:
-            // As type declaration section is optional we also accept ports declarations
-        retval = parser_accept_type_or_port_declaration(self, (uint8_t *const)line_begin, (uint8_t *const)line_end);
+        // As type declaration section is optional we also accept ports declarations
+        retval = parser_accept_type_or_port_declaration(self, stripped_begin, stripped_end, &error_pos);
         break;
       case APX_DEFINITION_SECTION_PORT:
-        retval = parser_accept_port_declaration(self, (uint8_t *const)line_begin, (uint8_t *const)line_end);
+        retval = parser_accept_port_declaration(self, stripped_begin, stripped_end, &error_pos);
         break;
       default:
         retval = APX_PARSE_ERROR;
       }
       if (retval != APX_NO_ERROR)
       {
-        parser_set_error(self, retval, (int32_t)self->state.lineno);
+        parser_set_error_at(self, retval, (int32_t)self->state.lineno, raw_begin, raw_end, error_pos);
       }
     }
     else
     {
-         // Skip empty or comment lines
+      // Skip empty or comment lines
     }
     return retval;
   }
@@ -633,22 +858,39 @@ static const char *parser_find_comment_start(const char *begin, const char *end)
   return end;
 }
 
-static apx_error_t parser_accept_version_line(apx_parser_t *self, uint8_t const *begin, uint8_t const *end)
+static apx_error_t parser_accept_version_line(
+  apx_parser_t *self, uint8_t const *begin, uint8_t const *end, uint8_t const **error_pos)
 {
   uint8_t const *result = NULL;
   char const *prefix = "APX/";
+  if (error_pos != NULL)
+  {
+    *error_pos = begin;
+  }
   result = bstr_match_cstr(begin, end, prefix);
   if ((result > begin) && (result <= end))
   {
     uint8_t const *next = result;
+    if (error_pos != NULL)
+    {
+      *error_pos = next;
+    }
     result = apx_parser_base_parse_i32(next, end, &self->state.major_version);
     if ((result > next) && (result < end))
     {
       uint8_t c;
       next = result;
+      if (error_pos != NULL)
+      {
+        *error_pos = next;
+      }
       c = *next++;
       if ((c == '.') && (next < end))
       {
+        if (error_pos != NULL)
+        {
+          *error_pos = next;
+        }
         result = apx_parser_base_parse_i32(next, end, &self->state.minor_version);
         if (result > next)
         {
@@ -659,29 +901,61 @@ static apx_error_t parser_accept_version_line(apx_parser_t *self, uint8_t const 
           }
           else
           {
+            if (error_pos != NULL)
+            {
+              *error_pos = result;
+            }
             return APX_STRAY_CHARACTERS_AFTER_PARSE_ERROR;
           }
         }
+      }
+      else if (c == '.')
+      {
+        if (error_pos != NULL)
+        {
+          *error_pos = next;
+        }
+      }
+    }
+    else if (result == end)
+    {
+      if (error_pos != NULL)
+      {
+        *error_pos = end;
       }
     }
   }
   return APX_PARSE_ERROR;
 }
 
-static apx_error_t parser_accept_node_declaration(apx_parser_t *self, uint8_t const *begin, uint8_t const *end)
+static apx_error_t parser_accept_node_declaration(
+  apx_parser_t *self, uint8_t const *begin, uint8_t const *end, uint8_t const **error_pos)
 {
+  if (error_pos != NULL)
+  {
+    *error_pos = begin;
+  }
   if (begin < end)
   {
     uint8_t const *next = begin;
     uint8_t c = *next++;
     if ((c == 'N') && (next < end))
     {
+      if (error_pos != NULL)
+      {
+        *error_pos = next;
+      }
       uint8_t const *result = apx_parser_base_parse_string_literal(next, end);
       if (result > next)
       {
         apx_error_t rc = state_make_node(&self->state, next + 1, result);
         if (rc != APX_NO_ERROR)
         {
+          if (error_pos != NULL)
+          {
+            uint8_t const *bad_char = apx_parser_base_find_invalid_name_char(next + 1, result);
+            *error_pos = (bad_char != NULL) ? bad_char : (next + 1);
+          }
           return rc;
         }
         next = result + 1;
@@ -692,16 +966,32 @@ static apx_error_t parser_accept_node_declaration(apx_parser_t *self, uint8_t co
         }
         else
         {
+          if (error_pos != NULL)
+          {
+            *error_pos = next;
+          }
           return APX_STRAY_CHARACTERS_AFTER_PARSE_ERROR;
         }
+      }
+    }
+    else if (c == 'N')
+    {
+      if (error_pos != NULL)
+      {
+        *error_pos = next;
       }
     }
   }
   return APX_PARSE_ERROR;
 }
 
-static apx_error_t parser_accept_type_or_port_declaration(apx_parser_t *self, uint8_t const *begin, uint8_t const *end)
+static apx_error_t parser_accept_type_or_port_declaration(
+  apx_parser_t *self, uint8_t const *begin, uint8_t const *end, uint8_t const **error_pos)
 {
+  if (error_pos != NULL)
+  {
+    *error_pos = begin;
+  }
   if (begin < end)
   {
     uint8_t const *next = begin;
@@ -710,11 +1000,11 @@ static apx_error_t parser_accept_type_or_port_declaration(apx_parser_t *self, ui
     {
       if (c == 'T')
       {
-        return parser_accept_type_declaration(self, begin, end);
+        return parser_accept_type_declaration(self, begin, end, error_pos);
       }
       else
       {
-        apx_error_t retval = parser_accept_port_declaration(self, begin, end);
+        apx_error_t retval = parser_accept_port_declaration(self, begin, end, error_pos);
         if (retval == APX_NO_ERROR)
         {
           self->state.accept_next = APX_DEFINITION_SECTION_PORT;
@@ -722,12 +1012,24 @@ static apx_error_t parser_accept_type_or_port_declaration(apx_parser_t *self, ui
         return retval;
       }
     }
+    else if ((c == 'T') || (c == 'P') || (c == 'R'))
+    {
+      if (error_pos != NULL)
+      {
+        *error_pos = next;
+      }
+    }
   }
   return APX_PARSE_ERROR;
 }
 
-static apx_error_t parser_accept_type_declaration(apx_parser_t *self, uint8_t const *begin, uint8_t const *end)
+static apx_error_t parser_accept_type_declaration(
+  apx_parser_t *self, uint8_t const *begin, uint8_t const *end, uint8_t const **error_pos)
 {
+  if (error_pos != NULL)
+  {
+    *error_pos = begin;
+  }
   if (begin < end)
   {
     uint8_t const *next = begin;
@@ -735,22 +1037,35 @@ static apx_error_t parser_accept_type_declaration(apx_parser_t *self, uint8_t co
     assert(self->state.node != NULL);
     if ((c == 'T') && (next < end))
     {
+      if (error_pos != NULL)
+      {
+        *error_pos = next;
+      }
       uint8_t const *result = apx_parser_base_parse_string_literal(next, end);
       if (result > next)
       {
         apx_error_t rc = state_make_data_type(&self->state, next + 1, result);
         if (rc != APX_NO_ERROR)
         {
+          if (error_pos != NULL)
+          {
+            uint8_t const *bad_char = apx_parser_base_find_invalid_scoped_name_char(next + 1, result);
+            *error_pos = (bad_char != NULL) ? bad_char : (next + 1);
+          }
           return rc;
         }
         assert(self->state.data_type != NULL);
         next = result + 1;
+        if (error_pos != NULL)
+        {
+          *error_pos = next;
+        }
         result = bstr_find_byte(next, end, ':');
         if (result < end)
         {
-               // Type attributes exists (OK)
+          // Type attributes exists (OK)
           uint8_t const *mark = result;
-          rc = state_parse_data_signature(&self->state, &self->signature_parser, next, mark);
+          rc = state_parse_data_signature(&self->state, &self->signature_parser, next, mark, error_pos);
           if (rc != APX_NO_ERROR)
           {
             apx_data_type_delete(self->state.data_type);
@@ -761,13 +1076,17 @@ static apx_error_t parser_accept_type_declaration(apx_parser_t *self, uint8_t co
           next = mark + 1;
           if (next < end)
           {
+            if (error_pos != NULL)
+            {
+              *error_pos = next;
+            }
             rc = apx_data_type_init_attributes(self->state.data_type);
             if (rc != APX_NO_ERROR)
             {
               apx_data_type_delete(self->state.data_type);
               return rc;
             }
-            rc = state_parse_type_attributes(&self->state, &self->attribute_parser, next, end);
+            rc = state_parse_type_attributes(&self->state, &self->attribute_parser, next, end, error_pos);
             if (rc != APX_NO_ERROR)
             {
               apx_data_type_delete(self->state.data_type);
@@ -776,15 +1095,19 @@ static apx_error_t parser_accept_type_declaration(apx_parser_t *self, uint8_t co
           }
           else
           {
-                  // No characters found after the ':' character
+            // No characters found after the ':' character
+            if (error_pos != NULL)
+            {
+              *error_pos = mark;
+            }
             apx_data_type_delete(self->state.data_type);
             return APX_PARSE_ERROR;
           }
         }
         else
         {
-               // No attributes exists (also OK)
-          rc = state_parse_data_signature(&self->state, &self->signature_parser, next, end);
+          // No attributes exists (also OK)
+          rc = state_parse_data_signature(&self->state, &self->signature_parser, next, end, error_pos);
           if (rc != APX_NO_ERROR)
           {
             apx_data_type_delete(self->state.data_type);
@@ -806,13 +1129,25 @@ static apx_error_t parser_accept_type_declaration(apx_parser_t *self, uint8_t co
         return APX_NO_ERROR;
       }
     }
+    else if (c == 'T')
+    {
+      if (error_pos != NULL)
+      {
+        *error_pos = next;
+      }
+    }
   }
   return APX_PARSE_ERROR;
 }
 
 
-static apx_error_t parser_accept_port_declaration(apx_parser_t *self, uint8_t const *begin, uint8_t const *end)
+static apx_error_t parser_accept_port_declaration(
+  apx_parser_t *self, uint8_t const *begin, uint8_t const *end, uint8_t const **error_pos)
 {
+  if (error_pos != NULL)
+  {
+    *error_pos = begin;
+  }
   if (begin < end)
   {
     uint8_t const *next = begin;
@@ -834,6 +1169,10 @@ static apx_error_t parser_accept_port_declaration(apx_parser_t *self, uint8_t co
         return APX_PARSE_ERROR;
       }
 
+      if (error_pos != NULL)
+      {
+        *error_pos = next;
+      }
       result = apx_parser_base_parse_string_literal(next, end);
       if (result > next)
       {
@@ -841,16 +1180,25 @@ static apx_error_t parser_accept_port_declaration(apx_parser_t *self, uint8_t co
                                                            state_make_require_port(&self->state, next + 1, result);
         if (rc != APX_NO_ERROR)
         {
+          if (error_pos != NULL)
+          {
+            uint8_t const *bad_char = apx_parser_base_find_invalid_scoped_name_char(next + 1, result);
+            *error_pos = (bad_char != NULL) ? bad_char : (next + 1);
+          }
           return rc;
         }
         next = result + 1;
+        if (error_pos != NULL)
+        {
+          *error_pos = next;
+        }
         assert(self->state.port != NULL);
         result = bstr_find_byte(next, end, ':');
         if (result < end)
         {
-               // Type attributes exists (OK)
+          // Port attributes exists (OK)
           uint8_t const *mark = result;
-          rc = state_parse_data_signature(&self->state, &self->signature_parser, next, mark);
+          rc = state_parse_data_signature(&self->state, &self->signature_parser, next, mark, error_pos);
           if (rc != APX_NO_ERROR)
           {
             apx_port_delete(self->state.port);
@@ -861,13 +1209,17 @@ static apx_error_t parser_accept_port_declaration(apx_parser_t *self, uint8_t co
           next = mark + 1;
           if (next < end)
           {
+            if (error_pos != NULL)
+            {
+              *error_pos = next;
+            }
             rc = apx_port_init_attributes(self->state.port);
             if (rc != APX_NO_ERROR)
             {
               apx_port_delete(self->state.port);
               return rc;
             }
-            rc = state_parse_port_attributes(&self->state, &self->attribute_parser, next, end);
+            rc = state_parse_port_attributes(&self->state, &self->attribute_parser, next, end, error_pos);
             if (rc != APX_NO_ERROR)
             {
               apx_port_delete(self->state.port);
@@ -876,15 +1228,19 @@ static apx_error_t parser_accept_port_declaration(apx_parser_t *self, uint8_t co
           }
           else
           {
-                  // No characters found after the ':' character
+            // No characters found after the ':' character
+            if (error_pos != NULL)
+            {
+              *error_pos = mark;
+            }
             apx_port_delete(self->state.port);
             return APX_PARSE_ERROR;
           }
         }
         else
         {
-               // No attributes exists (also OK)
-          rc = state_parse_data_signature(&self->state, &self->signature_parser, next, end);
+          // No attributes exists (also OK)
+          rc = state_parse_data_signature(&self->state, &self->signature_parser, next, end, error_pos);
           if (rc != APX_NO_ERROR)
           {
             apx_port_delete(self->state.port);
@@ -904,6 +1260,13 @@ static apx_error_t parser_accept_port_declaration(apx_parser_t *self, uint8_t co
         apx_node_append_port(self->state.node, self->state.port);
         self->state.port = NULL;
         return APX_NO_ERROR;
+      }
+    }
+    else if ((c == 'R') || (c == 'P'))
+    {
+      if (error_pos != NULL)
+      {
+        *error_pos = next;
       }
     }
   }

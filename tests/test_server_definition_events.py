@@ -445,3 +445,32 @@ def test_numheader16_greeting_rejected(definition_server, greeting):
     finally:
         sock.close()
     assert definition_server.is_running
+
+
+def test_server_logs_parser_diagnostic_with_column_and_caret(tmp_path, apx_server_bin):
+    log_file = tmp_path / "server.log"
+    server = start_server(tmp_path, apx_server_bin, {
+        "socket-server-extension": {"unix-file": str(tmp_path / "apx.socket")},
+        "textlog-extension": {
+            "enabled": True,
+            "file-enabled": True,
+            "file-path": str(log_file),
+            "log-level": "WARNING",
+        },
+    })
+    try:
+        bad_apx = b'APX/1.3\nN"BadSyntax"\nP"Rec"{"A"C"B"Z}\n'
+        with client(server) as sock:
+            payload, response = publish(sock, text=bad_apx, name="BadSyntax", compressed=False)
+            assert opcode(response) == 10
+            write(sock, payload)
+            nack = read_msg(sock)
+            assert_nack(nack, 3)
+            time.sleep(0.2)
+    finally:
+        server.stop()
+    assert server.process.returncode == 0, server.stderr
+    log_text = log_file.read_text()
+    assert "Definition 'BadSyntax.apx' rejected: parsing failed (Parse error)" in log_text
+    assert "BadSyntax.apx:3:15: error: Parse error\n" in log_text
+    assert '    P"Rec"{"A"C"B"Z}\n                  ^' in log_text

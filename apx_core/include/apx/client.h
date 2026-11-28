@@ -110,6 +110,8 @@ apx_client_connection_t *apx_client_get_connection(apx_client_t *self);
 
 apx_error_t apx_client_build_node(apx_client_t *self, const char *definition_text);
 int32_t apx_client_get_error_line(apx_client_t *self);
+int32_t apx_client_get_error_column(apx_client_t const *self);
+adt_str_t *apx_client_format_parse_error(apx_client_t const *self, char const *file_name);
 int32_t apx_client_num_warnings(apx_client_t const *self);
 apx_parser_warning_t const *apx_client_get_warning(apx_client_t const *self, int32_t index);
 apx_error_t apx_client_get_last_error(apx_client_t const *self);

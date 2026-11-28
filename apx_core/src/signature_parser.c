@@ -207,7 +207,8 @@ static uint8_t const *apx_signature_parser_parse_data_element(
       name_end = result;
       if (!apx_parser_base_is_valid_name(name_begin, name_end))
       {
-        apx_signature_parser_set_error(self, APX_INVALID_NAME_ERROR, next);
+        uint8_t const *bad_char = apx_parser_base_find_invalid_name_char(name_begin, name_end);
+        apx_signature_parser_set_error(self, APX_INVALID_NAME_ERROR, (bad_char != NULL) ? bad_char : next);
         return NULL;
       }
       next = result + 1; // Move past second '"' character
@@ -220,6 +221,11 @@ static uint8_t const *apx_signature_parser_parse_data_element(
   }
   if (next >= end)
   {
+    if (self->state->is_record)
+    {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
+      return NULL;
+    }
     return begin;
   }
   const char c = (char)*next;
@@ -348,6 +354,19 @@ static uint8_t const *apx_signature_parser_parse_data_element(
     {
       apx_signature_parser_state_t *parent = self->state;
       self->state = apx_signature_parser_state_new(true);
+      if (self->state == NULL)
+      {
+        self->state = parent;
+        apx_signature_parser_set_error(self, APX_MEM_ERROR, next);
+        return NULL;
+      }
+      if (next >= end)
+      {
+        apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
+        apx_signature_parser_state_delete(self->state);
+        self->state = parent;
+        return NULL;
+      }
       while (next < end)
       {
         result = apx_signature_parser_parse_data_element(self, next, end);
@@ -403,7 +422,10 @@ static uint8_t const *apx_signature_parser_parse_data_element(
       }
       else if (result == NULL)
       {
-        apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
+        if (self->error_code == APX_NO_ERROR)
+        {
+          apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
+        }
         return NULL;
       }
     }
@@ -414,7 +436,10 @@ static uint8_t const *apx_signature_parser_parse_data_element(
     }
     else if (result == NULL)
     {
-      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
+      if (self->error_code == APX_NO_ERROR)
+      {
+        apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
+      }
       return NULL;
     }
   }
@@ -440,6 +465,7 @@ static uint8_t const *apx_signature_parser_parse_type_reference(
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     c = *next;
@@ -450,7 +476,8 @@ static uint8_t const *apx_signature_parser_parse_type_reference(
       {
         if (!apx_parser_base_is_valid_scoped_name(next + 1, result))
         {
-          apx_signature_parser_set_error(self, APX_INVALID_NAME_ERROR, next);
+          uint8_t const *bad_char = apx_parser_base_find_invalid_scoped_name_char(next + 1, result);
+          apx_signature_parser_set_error(self, APX_INVALID_NAME_ERROR, (bad_char != NULL) ? bad_char : next);
           return NULL;
         }
         apx_error_t rc = apx_data_element_set_type_ref_name_bstr(self->state->data_element, next + 1, result);
@@ -463,6 +490,7 @@ static uint8_t const *apx_signature_parser_parse_type_reference(
       }
       else
       {
+        apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
         return NULL;
       }
     }
@@ -477,18 +505,22 @@ static uint8_t const *apx_signature_parser_parse_type_reference(
       }
       else
       {
+        apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
         return NULL;
       }
     }
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
-    if (*next++ != ']')
+    if (*next != ']')
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
+    next++;
   }
   return next;
 }
@@ -507,6 +539,7 @@ static uint8_t const *apx_signature_parser_parse_limits_i32(
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     int32_t lower_limit, upper_limit;
@@ -517,20 +550,25 @@ static uint8_t const *apx_signature_parser_parse_limits_i32(
     }
     else
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
-    if (*next++ != ',')
+    if (*next != ',')
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
+    next++;
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     result = apx_parser_base_parse_i32(next, end, &upper_limit);
@@ -540,18 +578,22 @@ static uint8_t const *apx_signature_parser_parse_limits_i32(
     }
     else
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     apx_data_element_set_limits_int32(self->state->data_element, lower_limit, upper_limit);
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
-    if (*next++ != ')')
+    if (*next != ')')
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
+    next++;
     return next;
   }
   return begin;
@@ -571,6 +613,7 @@ static uint8_t const *apx_signature_parser_parse_limits_u32(
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     uint32_t lower_limit, upper_limit;
@@ -581,20 +624,25 @@ static uint8_t const *apx_signature_parser_parse_limits_u32(
     }
     else
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
-    if (*next++ != ',')
+    if (*next != ',')
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
+    next++;
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     result = apx_parser_base_parse_u32(next, end, &upper_limit);
@@ -604,18 +652,22 @@ static uint8_t const *apx_signature_parser_parse_limits_u32(
     }
     else
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     apx_data_element_set_limits_uint32(self->state->data_element, lower_limit, upper_limit);
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
-    if (*next++ != ')')
+    if (*next != ')')
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
+    next++;
     return next;
   }
   return begin;
@@ -635,6 +687,7 @@ static uint8_t const *apx_signature_parser_parse_limits_i64(
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     int64_t lower_limit, upper_limit;
@@ -645,20 +698,25 @@ static uint8_t const *apx_signature_parser_parse_limits_i64(
     }
     else
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
-    if (*next++ != ',')
+    if (*next != ',')
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
+    next++;
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     result = apx_parser_base_parse_i64(next, end, &upper_limit);
@@ -668,18 +726,22 @@ static uint8_t const *apx_signature_parser_parse_limits_i64(
     }
     else
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     apx_data_element_set_limits_int64(self->state->data_element, lower_limit, upper_limit);
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
-    if (*next++ != ')')
+    if (*next != ')')
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
+    next++;
     return next;
   }
   return begin;
@@ -699,6 +761,7 @@ static uint8_t const *apx_signature_parser_parse_limits_u64(
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     uint64_t lower_limit, upper_limit;
@@ -709,20 +772,25 @@ static uint8_t const *apx_signature_parser_parse_limits_u64(
     }
     else
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
-    if (*next++ != ',')
+    if (*next != ',')
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
+    next++;
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     result = apx_parser_base_parse_u64(next, end, &upper_limit);
@@ -732,18 +800,22 @@ static uint8_t const *apx_signature_parser_parse_limits_u64(
     }
     else
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     apx_data_element_set_limits_uint64(self->state->data_element, lower_limit, upper_limit);
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
-    if (*next++ != ')')
+    if (*next != ')')
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
+    next++;
     return next;
   }
   return begin;
@@ -763,6 +835,7 @@ static uint8_t const *apx_signature_parser_parse_array(
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     uint32_t array_len;
@@ -774,11 +847,13 @@ static uint8_t const *apx_signature_parser_parse_array(
     }
     else
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     next = bstr_lstrip(next, end);
     if (next >= end)
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
     if (*next == '*')
@@ -787,13 +862,16 @@ static uint8_t const *apx_signature_parser_parse_array(
       next = bstr_lstrip(next + 1, end);
       if (next >= end)
       {
+        apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
         return NULL;
       }
     }
-    if (*next++ != ']')
+    if (*next != ']')
     {
+      apx_signature_parser_set_error(self, APX_PARSE_ERROR, next);
       return NULL;
     }
+    next++;
   }
   return next;
 }

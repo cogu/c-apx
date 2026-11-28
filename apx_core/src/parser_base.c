@@ -119,27 +119,36 @@ uint8_t const *apx_parser_base_parse_utf8_string_literal(uint8_t const *begin, u
   return result;
 }
 
+uint8_t const *apx_parser_base_find_invalid_name_char(uint8_t const *begin, uint8_t const *end)
+{
+  if ((begin == NULL) || (end == NULL) || (begin >= end))
+  {
+    return begin;
+  }
+  for (uint8_t const *p = begin; p < end; p++)
+  {
+    if (!is_name_char(*p))
+    {
+      return p;
+    }
+  }
+  return NULL;
+}
+
 bool apx_parser_base_is_valid_name(uint8_t const *begin, uint8_t const *end)
 {
   if ((begin == NULL) || (end == NULL) || (begin >= end))
   {
     return false;
   }
-  for (uint8_t const *p = begin; p < end; p++)
-  {
-    if (!is_name_char(*p))
-    {
-      return false;
-    }
-  }
-  return true;
+  return apx_parser_base_find_invalid_name_char(begin, end) == NULL;
 }
 
-bool apx_parser_base_is_valid_scoped_name(uint8_t const *begin, uint8_t const *end)
+uint8_t const *apx_parser_base_find_invalid_scoped_name_char(uint8_t const *begin, uint8_t const *end)
 {
   if ((begin == NULL) || (end == NULL) || (begin >= end))
   {
-    return false;
+    return begin;
   }
   bool expect_segment_char = true;
   for (uint8_t const *p = begin; p < end; p++)
@@ -153,23 +162,32 @@ bool apx_parser_base_is_valid_scoped_name(uint8_t const *begin, uint8_t const *e
     {
       if (expect_segment_char)
       {
-        return false; // Leading or consecutive separator
+        return p; // Leading or consecutive separator
       }
       expect_segment_char = true;
     }
     else
     {
-      return false;
+      return p;
     }
   }
-  return !expect_segment_char; // Reject trailing separator
+  return expect_segment_char ? (end - 1) : NULL; // Reject trailing separator
 }
 
-bool apx_parser_base_is_valid_utf8(uint8_t const *begin, uint8_t const *end)
+bool apx_parser_base_is_valid_scoped_name(uint8_t const *begin, uint8_t const *end)
+{
+  if ((begin == NULL) || (end == NULL) || (begin >= end))
+  {
+    return false;
+  }
+  return apx_parser_base_find_invalid_scoped_name_char(begin, end) == NULL;
+}
+
+uint8_t const *apx_parser_base_find_invalid_utf8(uint8_t const *begin, uint8_t const *end)
 {
   if ((begin == NULL) || (end == NULL) || (begin > end))
   {
-    return false;
+    return begin;
   }
   uint8_t const *p = begin;
   while (p < end)
@@ -177,7 +195,7 @@ bool apx_parser_base_is_valid_utf8(uint8_t const *begin, uint8_t const *end)
     uint8_t const lead = *p;
     if (lead == 0x00u)
     {
-      return false; // Embedded NUL is forbidden in APX definitions
+      return p; // Embedded NUL is forbidden in APX definitions
     }
     if (lead < 0x80u)
     {
@@ -199,27 +217,36 @@ bool apx_parser_base_is_valid_utf8(uint8_t const *begin, uint8_t const *end)
     }
     else
     {
-      return false;
+      return p;
     }
     if ((size_t)(end - p) < seq_len)
     {
-      return false;
+      return p;
     }
     for (size_t i = 1u; i < seq_len; i++)
     {
       if ((p[i] & 0xC0u) != 0x80u)
       {
-        return false;
+        return p + i;
       }
     }
     if (((lead == 0xE0u) && (p[1] < 0xA0u)) || ((lead == 0xEDu) && (p[1] > 0x9Fu)) ||
       ((lead == 0xF0u) && (p[1] < 0x90u)) || ((lead == 0xF4u) && (p[1] > 0x8Fu)))
     {
-      return false;
+      return p;
     }
     p += seq_len;
   }
-  return true;
+  return NULL;
+}
+
+bool apx_parser_base_is_valid_utf8(uint8_t const *begin, uint8_t const *end)
+{
+  if ((begin == NULL) || (end == NULL) || (begin > end))
+  {
+    return false;
+  }
+  return apx_parser_base_find_invalid_utf8(begin, end) == NULL;
 }
 
 //////////////////////////////////////////////////////////////////////////////

@@ -669,6 +669,41 @@ int32_t apx_node_manager_get_error_line(apx_node_manager_t *self)
   return -1;
 }
 
+int32_t apx_node_manager_get_error_column(apx_node_manager_t const *self)
+{
+  if (self != NULL)
+  {
+    if (self->parser.last_error == APX_NO_ERROR)
+    {
+      return 0;
+    }
+    return apx_parser_get_error_column(&self->parser);
+  }
+  return -1;
+}
+
+int32_t apx_node_manager_get_error_offset(apx_node_manager_t const *self)
+{
+  if (self != NULL)
+  {
+    if (self->parser.last_error == APX_NO_ERROR)
+    {
+      return -1;
+    }
+    return apx_parser_get_error_offset(&self->parser);
+  }
+  return -1;
+}
+
+adt_str_t *apx_node_manager_format_parse_error(apx_node_manager_t const *self, char const *file_name)
+{
+  if (self != NULL)
+  {
+    return apx_parser_format_error(&self->parser, file_name);
+  }
+  return NULL;
+}
+
 int32_t apx_node_manager_num_warnings(apx_node_manager_t const *self)
 {
   if (self != NULL)

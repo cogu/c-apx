@@ -37,5 +37,11 @@ uint8_t const *apx_parser_base_parse_utf8_string_literal(
 bool apx_parser_base_is_valid_name(uint8_t const *begin, uint8_t const *end);
 bool apx_parser_base_is_valid_scoped_name(uint8_t const *begin, uint8_t const *end);
 bool apx_parser_base_is_valid_utf8(uint8_t const *begin, uint8_t const *end);
+uint8_t const *apx_parser_base_find_invalid_name_char(uint8_t const *begin, uint8_t const *end);
+uint8_t const *apx_parser_base_find_invalid_scoped_name_char(uint8_t const *begin, uint8_t const *end);
+uint8_t const *apx_parser_base_find_invalid_utf8(uint8_t const *begin, uint8_t const *end);
+uint8_t const *apx_parser_base_find_invalid_name_char(uint8_t const *begin, uint8_t const *end);
+uint8_t const *apx_parser_base_find_invalid_scoped_name_char(uint8_t const *begin, uint8_t const *end);
+uint8_t const *apx_parser_base_find_invalid_utf8(uint8_t const *begin, uint8_t const *end);
 
 #endif // APX_PARSER_BASE_H

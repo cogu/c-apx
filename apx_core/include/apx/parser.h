@@ -15,6 +15,7 @@
 // INCLUDES
 //////////////////////////////////////////////////////////////////////////////
 #include "adt_ary.h"
+#include "adt_str.h"
 #include "apx/attribute_parser.h"
 #include "apx/data_element.h"
 #include "apx/error.h"
@@ -57,6 +58,9 @@ typedef struct apx_parser_tag
   apx_istream_t *stream;
   apx_error_t last_error;
   int32_t last_error_line;
+  int32_t error_column;
+  int32_t error_offset;
+  char *error_line_text;
   adt_ary_t warnings;
   apx_parse_state_t state;
   apx_attribute_parser_t attribute_parser;
@@ -79,6 +83,10 @@ void apx_parser_delete(apx_parser_t *self);
 apx_node_t *apx_parser_take_last_node(apx_parser_t *self);
 apx_error_t apx_parser_get_last_error(apx_parser_t *self);
 int32_t apx_parser_get_error_line(apx_parser_t *self);
+int32_t apx_parser_get_error_column(apx_parser_t const *self);
+int32_t apx_parser_get_error_offset(apx_parser_t const *self);
+char const *apx_parser_get_error_line_text(apx_parser_t const *self);
+adt_str_t *apx_parser_format_error(apx_parser_t const *self, char const *file_name);
 int32_t apx_parser_num_warnings(apx_parser_t const *self);
 apx_parser_warning_t const *apx_parser_get_warning(apx_parser_t const *self, int32_t index);
 adt_ary_t const *apx_parser_get_warnings(apx_parser_t const *self);

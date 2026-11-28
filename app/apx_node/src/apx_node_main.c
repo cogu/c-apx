@@ -67,7 +67,7 @@ static int init_wsa(void);
 static apx_error_t init_json_message_server(void);
 static apx_error_t connect_to_apx_server(void);
 static apx_error_t start_json_message_server(void);
-static void print_parser_error(int32_t error_line, apx_error_t error_code);
+static void print_parser_error(apx_connection_t *connection, int32_t error_line, apx_error_t error_code);
 static void print_parser_warning(apx_parser_warning_t const *warning);
 static void print_parser_warnings_and_errors(apx_connection_t *connection, int32_t error_line, apx_error_t error_code);
 
@@ -880,7 +880,7 @@ static apx_error_t start_json_message_server(void)
   return APX_INVALID_ARGUMENT_ERROR;
 }
 
-static void print_parser_error(int32_t error_line, apx_error_t error_code)
+static void print_parser_error(apx_connection_t *connection, int32_t error_line, apx_error_t error_code)
 {
   if (error_line > 0)
   {
@@ -889,6 +889,16 @@ static void print_parser_error(int32_t error_line, apx_error_t error_code)
   else
   {
     fprintf(stderr, "Error: %s (code %d)\n", apx_strerror(error_code), (int)error_code);
+  }
+  adt_str_t *diagnostic = apx_connection_format_parse_error(connection, adt_str_cstr(&m_definition_file));
+  if (diagnostic != NULL)
+  {
+    char const *diag_cstr = adt_str_cstr(diagnostic);
+    if ((diag_cstr != NULL) && (diag_cstr[0] != '\0'))
+    {
+      fprintf(stderr, "%s", diag_cstr);
+    }
+    adt_str_delete(diagnostic);
   }
 }
 
@@ -914,7 +924,7 @@ static void print_parser_warnings_and_errors(apx_connection_t *connection, int32
   bool error_pending = (error_code != APX_NO_ERROR);
   if (error_pending && (error_line <= 0))
   {
-    print_parser_error(error_line, error_code);
+    print_parser_error(connection, error_line, error_code);
     error_pending = false;
   }
   int32_t num_warnings = apx_connection_num_warnings(connection);
@@ -926,7 +936,7 @@ static void print_parser_warnings_and_errors(apx_connection_t *connection, int32
       int32_t line = apx_parser_warning_get_line(warning);
       if (error_pending && (line >= error_line))
       {
-        print_parser_error(error_line, error_code);
+        print_parser_error(connection, error_line, error_code);
         error_pending = false;
       }
       print_parser_warning(warning);
@@ -934,6 +944,6 @@ static void print_parser_warnings_and_errors(apx_connection_t *connection, int32
   }
   if (error_pending)
   {
-    print_parser_error(error_line, error_code);
+    print_parser_error(connection, error_line, error_code);
   }
 }

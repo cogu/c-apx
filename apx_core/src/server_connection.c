@@ -939,6 +939,26 @@ void apx_server_connection_definition_rejected(apx_server_connection_t *self, rm
     apx_server_log(self->parent, APX_LOG_LEVEL_WARNING, "[%u] Definition '%s' rejected: %s failed (%s)",
       self->base.connection_id, rmf_file_info_name(file_info), apx_definition_failure_stage_str(stage),
       apx_strerror(error_code));
+    if ((stage == APX_DEFINITION_STAGE_PARSING) && (self->base.node_manager != NULL))
+    {
+      adt_str_t *diagnostic =
+        apx_node_manager_format_parse_error(self->base.node_manager, rmf_file_info_name(file_info));
+      if (diagnostic != NULL)
+      {
+        char const *diag_cstr = adt_str_cstr(diagnostic);
+        if ((diag_cstr != NULL) && (diag_cstr[0] != '\0'))
+        {
+          size_t diag_len = strlen(diag_cstr);
+          while ((diag_len > 0u) && (diag_cstr[diag_len - 1u] == '\n'))
+          {
+            diag_len--;
+          }
+          apx_server_log(
+            self->parent, APX_LOG_LEVEL_WARNING, "[%u] %.*s", self->base.connection_id, (int)diag_len, diag_cstr);
+        }
+        adt_str_delete(diagnostic);
+      }
+    }
   }
   size_t count;
   apx_server_connection_event_listener_t *listeners = copy_definition_listeners(self, &count);

@@ -334,7 +334,11 @@ The JSON configuration setting `"max-num-events"` and the compile-time macro `AP
   * Remove `"max-num-events": 200` from `example/config/server.json`, `example/monitor/config/server.json`, `example/secure/config/signed_server.json`, `example/secure/config/signed_tls_server.json`, and `example/systemd/server.json`.
   * Remove `"max-num-events"` from `docs/apps/apx_server.rst`, `cmake/README.md`, and `design/multiple_providers_policy_spec.md`.
 
-## 18. Improved Parser Error Diagnostics (Column & Character Offsets)
+## 18. Improved Parser Error Diagnostics (Column & Character Offsets) (Completed)
+
+* **Status:** Completed. Added 1-based UTF-8 `error_column`, 0-based `error_offset`, and raw `error_line_text` tracking to `apx_parser_t` (with `apx_parser_get_error_column()`, `apx_parser_get_error_offset()`, `apx_parser_get_error_line_text()`, and `apx_parser_format_error()`), propagated exact failure pointers across `signature_parser.c`, `attribute_parser.c`, `parser_base.c`, and `parser.c`, and integrated compiler-style `<file>:<line>:<col>: error: <description>` + caret diagnostics into `apx_server` definition rejection logs and `apx-node --check`. Covered by unit tests in `testsuite_parser.c` and integration tests in `test_apx_node_check.py` and `test_server_definition_events.py`. (Completed)
+
+* **Status:** Completed. Added 1-based UTF-8 `error_column`, 0-based `error_offset`, and raw `error_line_text` tracking to `apx_parser_t` (with `apx_parser_get_error_column()`, `apx_parser_get_error_offset()`, `apx_parser_get_error_line_text()`, and `apx_parser_format_error()`), propagated exact failure pointers across `signature_parser.c`, `attribute_parser.c`, `parser_base.c`, and `parser.c`, and integrated compiler-style `<file>:<line>:<col>: error: <description>` + caret diagnostics into `apx_server` definition rejection logs and `apx-node --check`. Covered by unit tests in `testsuite_parser.c` and integration tests in `test_apx_node_check.py` and `test_server_definition_events.py`.
 
 * **Background & Motivation:**
   * When parsing APX definitions (`.apx`), syntax errors in port declarations, type declarations, attributes, or data signatures currently only report the line number (`apx_parser_get_error_line()`).

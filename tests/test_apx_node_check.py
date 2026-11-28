@@ -82,6 +82,8 @@ def test_apx_node_check_parse_error_reports_line(apx_node_bin, tmp_path):
     assert proc.returncode == 1
     assert "Parsing" in proc.stdout and "Failed" in proc.stdout
     assert "Error on line 4: Parse error" in proc.stderr
+    assert f"{bad_apx}:4:13: error: Parse error" in proc.stderr
+    assert '    P"BadSyntax"$$$\n                ^\n' in proc.stderr
 
 
 def test_apx_node_check_init_value_range_error_reports_line(apx_node_bin, tmp_path):
@@ -261,5 +263,26 @@ def test_apx_node_check_queued_port_rejected(apx_node_bin, tmp_path, port_line):
     assert proc.returncode == 1
     assert "Parsing" in proc.stdout and "Failed" in proc.stdout
     assert "Error on line 4: Not implemented" in proc.stderr
+
+
+def test_apx_node_check_parse_error_diagnostic_caret(apx_node_bin, tmp_path):
+    """Test --check prints compiler-style file:line:col diagnostic with caret on parse error."""
+    bad_apx = tmp_path / "bad_record.apx"
+    bad_apx.write_text(
+        "APX/1.3\n"
+        'N"TestNode"\n'
+        'P"Rec"{"A"C"B"Z}\n'
+    )
+
+    proc = subprocess.run(
+        [apx_node_bin, "--check", str(bad_apx)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert proc.returncode == 1
+    assert "Error on line 3: Parse error" in proc.stderr
+    assert f"{bad_apx}:3:15: error: Parse error\n" in proc.stderr
+    assert '    P"Rec"{"A"C"B"Z}\n                  ^\n' in proc.stderr
 
 
