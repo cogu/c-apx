@@ -1176,7 +1176,7 @@ static apx_error_t state_read_scalar_value_internal(
     }
     break;
   case APX_TYPE_CODE_BOOL:
-    self->scalar_value.i64 = dtl_sv_to_bool(sv, &ok);
+    self->scalar_value.bl = dtl_sv_to_bool(sv, &ok);
     if (ok)
     {
       self->scalar_storage_type = APX_VM_SCALAR_STORAGE_TYPE_BOOL;
@@ -1794,7 +1794,7 @@ static apx_error_t serializer_pack_scalar_value_internal(apx_vm_serializer_t *se
     case APX_TYPE_CODE_BOOL:
       assert(self->state->scalar_storage_type == APX_VM_SCALAR_STORAGE_TYPE_BOOL);
       assert(self->state->element_size == BOOL_SIZE);
-      packLE64(self->buffer.next, self->state->scalar_value.bl ? 1u : 0u, (uint8_t)self->state->element_size);
+      packLE(self->buffer.next, self->state->scalar_value.bl ? 1u : 0u, (uint8_t)self->state->element_size);
       break;
     default:
       retval = APX_UNSUPPORTED_ERROR;

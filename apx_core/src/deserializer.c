@@ -1167,7 +1167,7 @@ static apx_error_t state_store_scalar_value(apx_vm_read_state_t *self, dtl_sv_t 
     }
     break;
   case APX_TYPE_CODE_BOOL:
-    self->scalar_value.i64 = dtl_sv_to_bool(sv, &ok);
+    self->scalar_value.bl = dtl_sv_to_bool(sv, &ok);
     if (ok)
     {
       self->scalar_storage_type = APX_VM_SCALAR_STORAGE_TYPE_BOOL;
