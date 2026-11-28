@@ -197,7 +197,7 @@ void apx_vm_serializer_reset(apx_vm_serializer_t *self)
 {
   if (self != NULL)
   {
-    while (adt_stack_size(&self->stack) > 0)
+    while (adt_stack_length(&self->stack) > 0u)
     {
       assert(self->state != NULL);
       apx_vm_write_state_delete(self->state);
@@ -1720,7 +1720,7 @@ static apx_error_t serializer_pack_byte_array_internal(apx_vm_serializer_t *self
 static void serializer_pop_state(apx_vm_serializer_t *self)
 {
   assert(self->state != NULL);
-  if (adt_stack_size(&self->stack) > 0)
+  if (adt_stack_length(&self->stack) > 0u)
   {
     assert(self->state != NULL);
     apx_vm_write_state_delete(self->state);

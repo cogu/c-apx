@@ -720,12 +720,12 @@ POST_VALUE_HANDLER:
       else if (c == '}')
       {
         next++;
-        if (adt_stack_size(&self->stack) > 0)
+        if (adt_stack_length(&self->stack) > 0u)
         {
           apx_attribute_parse_state_delete(self->state);
           self->state = adt_stack_top(&self->stack);
           adt_stack_pop(&self->stack);
-          if (adt_stack_size(&self->stack) == 0u)
+          if (adt_stack_length(&self->stack) == 0u)
           {
             break; // Reached top of stack
           }

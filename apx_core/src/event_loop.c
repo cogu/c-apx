@@ -39,8 +39,8 @@ apx_error_t apx_event_loop_create(apx_event_loop_t *self)
 {
   if (self != NULL)
   {
-    adt_buf_err_t result = adt_rbfh_create(&self->pendingEvents, (uint8_t)APX_EVENT_SIZE);
-    if (result != BUF_E_OK)
+    adt_error_t result = adt_rbfh_create(&self->pendingEvents, (uint8_t)APX_EVENT_SIZE);
+    if (result != ADT_NO_ERROR)
     {
       return APX_MEM_ERROR;
     }
@@ -59,12 +59,12 @@ void apx_event_loop_destroy(apx_event_loop_t *self, void (*destructor)(void *, a
     if (destructor != NULL)
     {
       apx_event_t event;
-      adt_buf_err_t rc = BUF_E_OK;
+      adt_error_t rc = ADT_NO_ERROR;
       SPINLOCK_ENTER(self->lock);
-      while (rc == BUF_E_OK)
+      while (rc == ADT_NO_ERROR)
       {
         rc = adt_rbfh_remove(&self->pendingEvents, (uint8_t *)&event);
-        if (rc == BUF_E_OK)
+        if (rc == ADT_NO_ERROR)
         {
           destructor(destructor_arg, &event);
         }
@@ -172,8 +172,8 @@ void apx_event_loop_run_all(apx_event_loop_t *self, apx_event_handler_func_t *ev
   while (true)
   {
     apx_event_t event;
-    uint8_t rc = adt_rbfh_remove(&self->pendingEvents, (uint8_t *)&event);
-    if (rc == BUF_E_OK)
+    adt_error_t rc = adt_rbfh_remove(&self->pendingEvents, (uint8_t *)&event);
+    if (rc == ADT_NO_ERROR)
     {
       apx_event_loop_process_event(self, &event, event_handler, event_handler_arg);
     }

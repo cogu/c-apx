@@ -1325,7 +1325,7 @@ static void deserializer_reset(apx_vm_deserializer_t* self)
 {
    if (self != NULL)
    {
-      while (adt_stack_size(&self->stack) > 0)
+      while (adt_stack_length(&self->stack) > 0u)
       {
          assert(self->state != NULL);
          state_delete(self->state);
@@ -1615,7 +1615,7 @@ static apx_error_t deserializer_unpack_byte_array_internal(apx_vm_deserializer_t
 static apx_error_t deserializer_pop_state(apx_vm_deserializer_t *self)
 {
   assert(self->state != NULL);
-  if (adt_stack_size(&self->stack) > 0)
+  if (adt_stack_length(&self->stack) > 0u)
   {
     apx_vm_read_state_t *child_state = self->state;
     assert(child_state != NULL);

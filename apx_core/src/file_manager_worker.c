@@ -54,7 +54,7 @@ static apx_error_t run_send_stream_abort(apx_file_manager_worker_t *self, rmf_st
 static apx_error_t run_drain_stream_data(apx_file_manager_worker_t *self, uint32_t address);
 static apx_error_t transmit_data_with_fragmentation(
   apx_connection_interface_t const *connection, uint32_t address, uint8_t const *data, uint32_t size);
-static apx_error_t apx_file_manager_worker_process_ringbuffer_error(adt_buf_err_t error_code);
+static apx_error_t apx_file_manager_worker_process_ringbuffer_error(adt_error_t error_code);
 #ifndef UNIT_TEST
 static apx_error_t start_worker_thread(apx_file_manager_worker_t *self);
 static apx_error_t stop_worker_thread(apx_file_manager_worker_t *self);
@@ -74,8 +74,8 @@ apx_error_t apx_file_manager_worker_create(
 {
   if (self != NULL)
   {
-    adt_buf_err_t buf_result = adt_rbfh_create(&self->queue, (uint8_t)APX_COMMAND_SIZE);
-    if (buf_result != BUF_E_OK)
+    adt_error_t buf_result = adt_rbfh_create(&self->queue, (uint8_t)APX_COMMAND_SIZE);
+    if (buf_result != ADT_NO_ERROR)
     {
       return APX_MEM_ERROR;
     }
@@ -196,7 +196,7 @@ apx_error_t apx_file_manager_worker_prepare_acknowledge(apx_file_manager_worker_
 {
   if (self != NULL)
   {
-    adt_buf_err_t rc;
+    adt_error_t rc;
     apx_command_t cmd = {APX_CMD_SEND_ACKNOWLEDGE, 0, 0, {0}, 0};
     SPINLOCK_ENTER(self->queue_lock);
     rc = adt_rbfh_insert(&self->queue, (const uint8_t *)&cmd);
@@ -214,7 +214,7 @@ apx_error_t apx_file_manager_worker_prepare_error_code(
 {
   if (self != NULL)
   {
-    adt_buf_err_t rc;
+    adt_error_t rc;
     apx_command_t cmd = {APX_CMD_SEND_ERROR_CODE, 0, 0, {0}, 0};
     cmd.data1 = (uint32_t)error_code;
     if (name != NULL)
@@ -240,7 +240,7 @@ apx_error_t apx_file_manager_worker_prepare_header_accepted(apx_file_manager_wor
 {
   if (self != NULL)
   {
-    adt_buf_err_t rc;
+    adt_error_t rc;
     apx_command_t cmd = {APX_CMD_SEND_HEADER_ACCEPTED, 0, 0, {0}, 0};
     cmd.data1 = connection_id;
     SPINLOCK_ENTER(self->queue_lock);
@@ -259,7 +259,7 @@ apx_error_t apx_file_manager_worker_prepare_publish_local_file(
 {
   if (self != NULL)
   {
-    adt_buf_err_t rc;
+    adt_error_t rc;
     apx_command_t cmd = {APX_CMD_PUBLISH_LOCAL_FILE, 0, 0, {0}, 0};
     cmd.data3.ptr = (void *)file_info;
     SPINLOCK_ENTER(self->queue_lock);
@@ -278,7 +278,7 @@ apx_error_t apx_file_manager_worker_prepare_send_local_const_data(
 {
   if (self != NULL)
   {
-    adt_buf_err_t rc;
+    adt_error_t rc;
     apx_command_t cmd;
     apx_build_command_with_ptr(&cmd, APX_CMD_SEND_LOCAL_CONST_DATA, address, size, (void *)data, NULL);
     SPINLOCK_ENTER(self->queue_lock);
@@ -297,14 +297,14 @@ apx_error_t apx_file_manager_worker_prepare_send_local_small_data(
 {
   if ((self != NULL) && (data != NULL) && (size > 0u) && (size <= APX_SMALL_DATA_SIZE))
   {
-    adt_buf_err_t rc;
+    adt_error_t rc;
     apx_command_t cmd;
     apx_build_command_with_data(&cmd, APX_CMD_SEND_LOCAL_SMALL_DATA, address, size, data, NULL);
     SPINLOCK_ENTER(self->queue_lock);
     rc = adt_rbfh_insert(&self->queue, (const uint8_t *)&cmd);
     SPINLOCK_LEAVE(self->queue_lock);
 #ifndef UNIT_TEST
-    if (rc == BUF_E_OK)
+    if (rc == ADT_NO_ERROR)
     {
       SEMAPHORE_POST(self->semaphore);
     }
@@ -319,7 +319,7 @@ apx_error_t apx_file_manager_worker_prepare_send_local_soa_data(
 {
   if ((self != NULL) && (data != NULL) && (size > 0u) && (size <= SOA_SMALL_OBJECT_MAX_SIZE))
   {
-    adt_buf_err_t rc;
+    adt_error_t rc;
     apx_command_t cmd;
     uint8_t *soa_buf = NULL;
     SPINLOCK_ENTER(self->queue_lock);
@@ -332,13 +332,13 @@ apx_error_t apx_file_manager_worker_prepare_send_local_soa_data(
     memcpy(soa_buf, data, (size_t)size);
     apx_build_command_with_ptr(&cmd, APX_CMD_SEND_LOCAL_SOA_DATA, address, size, soa_buf, NULL);
     rc = adt_rbfh_insert(&self->queue, (const uint8_t *)&cmd);
-    if (rc != BUF_E_OK)
+    if (rc != ADT_NO_ERROR)
     {
       soa_free(&self->soa, soa_buf, (size_t)size);
     }
     SPINLOCK_LEAVE(self->queue_lock);
 #ifndef UNIT_TEST
-    if (rc == BUF_E_OK)
+    if (rc == ADT_NO_ERROR)
     {
       SEMAPHORE_POST(self->semaphore);
     }
@@ -353,7 +353,7 @@ apx_error_t apx_file_manager_worker_prepare_send_local_data(
 {
   if (self != NULL)
   {
-    adt_buf_err_t rc;
+    adt_error_t rc;
     apx_command_t cmd;
     apx_build_command_with_ptr(&cmd, APX_CMD_SEND_LOCAL_DATA, address, size, data, NULL);
     SPINLOCK_ENTER(self->queue_lock);
@@ -371,7 +371,7 @@ apx_error_t apx_file_manager_worker_prepare_send_open_file_request(apx_file_mana
 {
   if (self != NULL)
   {
-    adt_buf_err_t rc;
+    adt_error_t rc;
     apx_command_t cmd = {APX_CMD_OPEN_REMOTE_FILE, 0, 0, {0}, 0};
     cmd.data1 = address;
     SPINLOCK_ENTER(self->queue_lock);
@@ -389,7 +389,7 @@ apx_error_t apx_file_manager_worker_prepare_send_close_file_request(apx_file_man
 {
   if (self != NULL)
   {
-    adt_buf_err_t rc;
+    adt_error_t rc;
     apx_command_t cmd = {APX_CMD_CLOSE_REMOTE_FILE, 0, 0, {0}, 0};
     cmd.data1 = address;
     SPINLOCK_ENTER(self->queue_lock);
@@ -407,7 +407,7 @@ apx_error_t apx_file_manager_worker_prepare_revoke_local_file(apx_file_manager_w
 {
   if (self != NULL)
   {
-    adt_buf_err_t rc;
+    adt_error_t rc;
     apx_command_t cmd = {APX_CMD_REVOKE_LOCAL_FILE, 0, 0, {0}, 0};
     cmd.data1 = address;
     SPINLOCK_ENTER(self->queue_lock);
@@ -426,7 +426,7 @@ apx_error_t apx_file_manager_worker_prepare_send_stream_open(
 {
   if ((self != NULL) && (cmd_in != NULL))
   {
-    adt_buf_err_t rc;
+    adt_error_t rc;
     apx_command_t cmd = {APX_CMD_SEND_STREAM_OPEN, 0, 0, {0}, 0};
     cmd.data1 = cmd_in->start_address;
     cmd.data2 = cmd_in->max_block_size;
@@ -448,7 +448,7 @@ apx_error_t apx_file_manager_worker_prepare_send_stream_open_rsp(
 {
   if ((self != NULL) && (cmd_in != NULL))
   {
-    adt_buf_err_t rc;
+    adt_error_t rc;
     apx_command_t cmd = {APX_CMD_SEND_STREAM_OPEN_RSP, 0, 0, {0}, 0};
     cmd.data1 = cmd_in->start_address;
     cmd.data2 = cmd_in->status;
@@ -471,7 +471,7 @@ apx_error_t apx_file_manager_worker_prepare_send_stream_window_update(
 {
   if ((self != NULL) && (cmd_in != NULL))
   {
-    adt_buf_err_t rc;
+    adt_error_t rc;
     apx_command_t cmd = {APX_CMD_SEND_STREAM_WINDOW_UPDATE, 0, 0, {0}, 0};
     cmd.data1 = cmd_in->start_address;
     packLE64(&cmd.data3.data[0], cmd_in->consumed_block_count, (uint8_t)UINT64_SIZE);
@@ -491,7 +491,7 @@ apx_error_t apx_file_manager_worker_prepare_send_stream_abort(
 {
   if ((self != NULL) && (cmd_in != NULL))
   {
-    adt_buf_err_t rc;
+    adt_error_t rc;
     apx_command_t cmd = {APX_CMD_SEND_STREAM_ABORT, 0, 0, {0}, 0};
     cmd.data1 = cmd_in->start_address;
     cmd.data2 = cmd_in->status;
@@ -510,7 +510,7 @@ apx_error_t apx_file_manager_worker_prepare_drain_stream_data(apx_file_manager_w
 {
   if (self != NULL)
   {
-    adt_buf_err_t rc;
+    adt_error_t rc;
     apx_command_t cmd = {APX_CMD_DRAIN_STREAM_DATA, 0, 0, {0}, 0};
     cmd.data1 = address;
     SPINLOCK_ENTER(self->queue_lock);
@@ -1132,16 +1132,20 @@ static apx_error_t transmit_data_with_fragmentation(
   return retval;
 }
 
-static apx_error_t apx_file_manager_worker_process_ringbuffer_error(adt_buf_err_t error_code)
+static apx_error_t apx_file_manager_worker_process_ringbuffer_error(adt_error_t error_code)
 {
   apx_error_t retval = APX_NO_ERROR;
-  if (error_code == BUF_E_OVERFLOW)
+  if (error_code == ADT_OVERFLOW_ERROR)
   {
     retval = APX_BUFFER_FULL_ERROR;
   }
-  else if (error_code == BUF_E_NOT_OK)
+  else if (error_code == ADT_MEM_ERROR)
   {
     retval = APX_MEM_ERROR;
+  }
+  else if (error_code == ADT_INVALID_ARGUMENT_ERROR)
+  {
+    retval = APX_INVALID_ARGUMENT_ERROR;
   }
   return retval;
 }
