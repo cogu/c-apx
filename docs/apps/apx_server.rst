@@ -71,6 +71,7 @@ Server configuration files are formatted as JSON objects. The core server option
        },
        "multiple-provider-policy": "first",
        "max-concurrent-connections": 256,
+       "handshake-timeout-ms": 3000,
        "cache": {
          "level": 0,
          "path": "/var/cache/apx",
@@ -115,6 +116,14 @@ Configuration Parameters
      - Maximum number of concurrent client connections accepted by the server (valid range: 1 to 65535). If this
        limit is reached, additional incoming connections are rejected until an active connection disconnects.
        Also accepts key name ``max_concurrent_connections``.
+   * - ``handshake-timeout-ms``
+     - Integer
+     - ``3000``
+     - Maximum time in milliseconds allowed for a newly accepted client connection to complete its initial RMFP
+       greeting handshake (including TLS handshake when using ``tls-server-extension``). Connections that remain
+       unaccepted past this limit are closed with a warning so their connection slots are reclaimed (Slowloris /
+       handshake starvation protection). Set to ``0`` to disable handshake timeout enforcement.
+       Also accepts key name ``handshake_timeout_ms``.
    * - ``cache.level``
      - Integer
      - ``0``

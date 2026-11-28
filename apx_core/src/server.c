@@ -335,12 +335,15 @@ apx_error_t apx_server_detach_connection(apx_server_t *self, apx_server_connecti
 {
   if ((self != NULL) && (server_connection != NULL))
   {
-    apx_error_t result;
+    apx_error_t result = APX_NO_ERROR;
     apx_connection_manager_detach(&self->connection_manager, server_connection);
-    result = apx_server_connection_disconnected_notification(server_connection);
-    if (result == APX_NO_ERROR)
+    if (apx_server_connection_mark_disconnected(server_connection))
     {
-      apx_server_trigger_disconnected_event(self, server_connection);
+      result = apx_server_connection_disconnected_notification(server_connection);
+      if (result == APX_NO_ERROR)
+      {
+        apx_server_trigger_disconnected_event(self, server_connection);
+      }
     }
     return result;
   }
@@ -822,6 +825,23 @@ uint32_t apx_server_get_max_concurrent_connections(apx_server_t const *self)
   if (self != NULL)
   {
     return self->max_concurrent_connections;
+  }
+  return 0u;
+}
+
+void apx_server_set_handshake_timeout_ms(apx_server_t *self, uint32_t timeout_ms)
+{
+  if (self != NULL)
+  {
+    apx_connection_manager_set_handshake_timeout_ms(&self->connection_manager, timeout_ms);
+  }
+}
+
+uint32_t apx_server_get_handshake_timeout_ms(apx_server_t const *self)
+{
+  if (self != NULL)
+  {
+    return apx_connection_manager_get_handshake_timeout_ms(&self->connection_manager);
   }
   return 0u;
 }

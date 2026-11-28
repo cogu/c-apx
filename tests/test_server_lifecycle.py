@@ -148,3 +148,83 @@ def test_server_survives_client_node_disconnect(
     sender2.stop()
     listener.stop()
 
+
+def test_server_handshake_timeout_reclaims_slots_from_silent_clients(tmp_path, apx_server_bin: str):
+    """
+    Verify that silent clients that never send a RemoteFile greeting header are evicted
+    after handshake-timeout-ms, freeing connection slots for legitimate clients.
+    """
+    import time
+    from test_server_compressed_nodes import encode_numheader32, read_msg, start_server
+
+    log_file = tmp_path / "server.log"
+    server = start_server(tmp_path, apx_server_bin, {
+        "apx-server": {
+            "max-concurrent-connections": 2,
+            "handshake-timeout-ms": 300,
+        },
+        "socket-server-extension": {"unix-file": str(tmp_path / "apx.socket")},
+        "textlog-extension": {
+            "enabled": True,
+            "file-enabled": True,
+            "file-path": str(log_file),
+            "log-level": "WARNING",
+        },
+    })
+    silent_sockets = []
+    try:
+        # Exhaust both connection slots with silent clients that never send a greeting.
+        for _ in range(2):
+            sock = server.connect()
+            sock.settimeout(3.0)
+            silent_sockets.append(sock)
+
+        # Both silent sockets should be closed by the server after the handshake timeout expires.
+        for sock in silent_sockets:
+            assert sock.recv(64) == b""
+
+        # Legitimate client can now connect and complete the RMFP/1.1 greeting handshake.
+        legit = server.connect()
+        try:
+            legit.settimeout(3.0)
+            legit.sendall(encode_numheader32(b"RMFP/1.1\nMessage-Size: 32\n\n"))
+            accept_msg = read_msg(legit)
+            assert len(accept_msg) >= 12
+            assert int.from_bytes(accept_msg[4:8], "little") == 20  # RMF_CMD_ACCEPT_HEADER
+        finally:
+            legit.close()
+        time.sleep(0.1)
+    finally:
+        for sock in silent_sockets:
+            sock.close()
+        server.stop()
+
+    assert server.process.returncode == 0, server.stderr
+    log_text = log_file.read_text()
+    assert "Handshake timeout: closing inactive connection" in log_text
+
+
+def test_server_handshake_timeout_disabled_when_zero(tmp_path, apx_server_bin: str):
+    """Verify handshake-timeout-ms: 0 disables handshake eviction."""
+    import select
+    from test_server_compressed_nodes import encode_numheader32, read_msg, start_server
+
+    server = start_server(tmp_path, apx_server_bin, {
+        "apx-server": {"handshake-timeout-ms": 0},
+        "socket-server-extension": {"unix-file": str(tmp_path / "apx.socket")},
+    })
+    sock = server.connect()
+    try:
+        sock.settimeout(3.0)
+        # Wait 600ms without sending a greeting; server must keep the socket open.
+        readable, _, _ = select.select([sock], [], [], 0.6)
+        assert not readable, "Silent connection was unexpectedly closed when handshake-timeout-ms is 0"
+        sock.sendall(encode_numheader32(b"RMFP/1.1\nMessage-Size: 32\n\n"))
+        accept_msg = read_msg(sock)
+        assert int.from_bytes(accept_msg[4:8], "little") == 20
+    finally:
+        sock.close()
+        server.stop()
+
+    assert server.process.returncode == 0, server.stderr
+

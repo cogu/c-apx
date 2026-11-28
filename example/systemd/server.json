@@ -3,7 +3,8 @@
         "cache": {
             "level": 0,
             "path": "/var/cache/apx"
-        }
+        },
+        "handshake-timeout-ms": 3000
     },
     "socket-server-extension": {
         "enabled": true,

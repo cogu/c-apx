@@ -363,7 +363,9 @@ The JSON configuration setting `"max-num-events"` and the compile-time macro `AP
     * Exceeding `APX_MAX_PSG_LEN`.
     * Malformed attribute syntax and stray characters.
 
-## 19. Handshake & Greeting Timeout (Slowloris / Handshake Starvation Protection)
+## 19. Handshake & Greeting Timeout (Slowloris / Handshake Starvation Protection) (Completed)
+
+* **Status:** Completed. Added thread-safe `connect_monotonic_time_ns`, `state_lock`, and idempotent `disconnected_notified` tracking on `apx_server_connection_t`; audited `active_connections` in `apx_connection_manager_t`'s cleanup thread to evict unaccepted connections exceeding `handshake-timeout-ms` (default `3000` ms, `0` to disable), log a warning, close the socket outside locks, trigger disconnect cleanup, and flush server events prior to deletion; added `apx_server_set_handshake_timeout_ms()` / `apx_server_get_handshake_timeout_ms()` and JSON config parsing/validation (`handshake-timeout-ms` / `handshake_timeout_ms`). Covered by C unit tests (`testsuite_server.c`, `testsuite_server_cfg.c`) and Python integration tests (`tests/test_server_lifecycle.py`).
 
 * **Background & Motivation:**
   * When a client connects via TCP, UNIX domain socket, or VSOCK, `apx_server_accept_connection()` immediately accepts the connection and attaches it to `connection_manager->active_connections`, consuming 1 slot toward `max-concurrent-connections`.

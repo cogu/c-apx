@@ -13,7 +13,9 @@
 //////////////////////////////////////////////////////////////////////////////
 #include "apx/connection_manager.h"
 #include "adt_ary.h"
+#include "apx/cfg.h"
 #include "apx/server.h"
+#include "apx/util.h"
 #include <stdio.h>
 #ifdef _WIN32
 # include <process.h>
@@ -33,6 +35,7 @@
 static uint32_t apx_connection_manager_generate_connection_id(apx_connection_manager_t *self);
 THREAD_PROTO(cleanup_task, arg);
 static void apx_connection_manager_cleanup_task_main(apx_connection_manager_t *self, int32_t num_inactive_connections);
+static void audit_handshake_timeouts_internal(apx_connection_manager_t *self, uint64_t now_ns);
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE VARIABLES
@@ -54,6 +57,7 @@ void apx_connection_manager_create(apx_connection_manager_t *self)
     adt_u32Set_create(&self->connection_id_set);
     self->next_connection_id = 0u;
     self->num_connections = 0u;
+    self->handshake_timeout_ms = APX_SERVER_DEFAULT_HANDSHAKE_TIMEOUT_MS;
     self->cleanup_thread_running = false;
     self->cleanup_thread_valid = false;
   }
@@ -207,9 +211,40 @@ uint32_t apx_connection_manager_get_num_connections(apx_connection_manager_t *se
   return 0u;
 }
 
+void apx_connection_manager_set_handshake_timeout_ms(apx_connection_manager_t *self, uint32_t timeout_ms)
+{
+  if (self != NULL)
+  {
+    SPINLOCK_ENTER(self->lock);
+    self->handshake_timeout_ms = timeout_ms;
+    SPINLOCK_LEAVE(self->lock);
+  }
+}
+
+uint32_t apx_connection_manager_get_handshake_timeout_ms(apx_connection_manager_t const *self)
+{
+  if (self != NULL)
+  {
+    uint32_t retval;
+    SPINLOCK_ENTER(((apx_connection_manager_t *)self)->lock);
+    retval = self->handshake_timeout_ms;
+    SPINLOCK_LEAVE(((apx_connection_manager_t *)self)->lock);
+    return retval;
+  }
+  return 0u;
+}
+
 
 #ifdef UNIT_TEST
 # define APX_SERVER_RUN_CYCLES 10
+
+void apx_connection_manager_audit_handshake_timeouts(apx_connection_manager_t *self, uint64_t now_ns)
+{
+  if (self != NULL)
+  {
+    audit_handshake_timeouts_internal(self, now_ns);
+  }
+}
 
 void apx_connection_manager_run(apx_connection_manager_t *self)
 {
@@ -283,14 +318,21 @@ THREAD_PROTO(cleanup_task, arg)
     MUTEX_LOCK(self->cleanup_lock);
     while (self->cleanup_thread_running)
     {
+      uint32_t const timeout_ms = apx_connection_manager_get_handshake_timeout_ms(self);
+      uint32_t wait_ms = CLEANUP_WAIT_TIME;
+      if ((timeout_ms > 0u) && (timeout_ms < wait_ms))
+      {
+        wait_ms = (timeout_ms / 2u >= 20u) ? (timeout_ms / 2u) : 20u;
+      }
       bool timed_out = false;
-      COND_TIMEDWAIT_MS(self->cleanup_cond, self->cleanup_lock, CLEANUP_WAIT_TIME, timed_out);
+      COND_TIMEDWAIT_MS(self->cleanup_cond, self->cleanup_lock, wait_ms, timed_out);
       (void)timed_out;
       if (!self->cleanup_thread_running)
       {
         break;
       }
       MUTEX_UNLOCK(self->cleanup_lock);
+      audit_handshake_timeouts_internal(self, apx_get_monotonic_time_ns());
       SPINLOCK_ENTER(self->lock);
       int32_t const num_inactive_connections = adt_list_length(&self->inactive_connections);
       SPINLOCK_LEAVE(self->lock);
@@ -302,39 +344,117 @@ THREAD_PROTO(cleanup_task, arg)
   THREAD_RETURN(0);
 }
 
+static void audit_handshake_timeouts_internal(apx_connection_manager_t *self, uint64_t now_ns)
+{
+  if ((self == NULL) || (now_ns == 0u))
+  {
+    return;
+  }
+  adt_ary_t timed_out_connections;
+  adt_ary_create(&timed_out_connections, NULL);
+
+  SPINLOCK_ENTER(self->lock);
+  uint32_t const timeout_ms = self->handshake_timeout_ms;
+  if (timeout_ms > 0u)
+  {
+    uint64_t const timeout_ns = (uint64_t)timeout_ms * UINT64_C(1000000);
+    adt_list_elem_t *iter = adt_list_iter_first(&self->active_connections);
+    while (iter != NULL)
+    {
+      adt_list_elem_t *next = adt_list_iter_next(iter);
+      apx_server_connection_t *conn = (apx_server_connection_t *)iter->pItem;
+      if (conn != NULL)
+      {
+        apx_connection_state_t const state = apx_server_connection_get_connection_state(conn);
+        if (state != APX_CONNECTION_STATE_ACCEPTED)
+        {
+          uint64_t const connect_ns = apx_server_connection_get_connect_monotonic_time_ns(conn);
+          if ((connect_ns > 0u) && (now_ns >= connect_ns) && ((now_ns - connect_ns) >= timeout_ns))
+          {
+            adt_list_erase(&self->active_connections, iter);
+            adt_list_insert(&self->inactive_connections, conn);
+            if (self->num_connections > 0u)
+            {
+              self->num_connections--;
+            }
+            adt_ary_push(&timed_out_connections, conn);
+          }
+        }
+      }
+      iter = next;
+    }
+  }
+  SPINLOCK_LEAVE(self->lock);
+
+  int32_t const num_timed_out = adt_ary_length(&timed_out_connections);
+  for (int32_t i = 0; i < num_timed_out; i++)
+  {
+    apx_server_connection_t *conn = (apx_server_connection_t *)adt_ary_value(&timed_out_connections, i);
+    if (conn != NULL)
+    {
+      apx_server_t *server = conn->parent;
+      uint32_t const connection_id = conn->base.connection_id;
+      if (server != NULL)
+      {
+        apx_server_log(
+          server, APX_LOG_LEVEL_WARNING, "Handshake timeout: closing inactive connection %u", connection_id);
+      }
+      apx_connection_base_close(&conn->base);
+      if (server != NULL)
+      {
+        apx_server_detach_connection(server, conn);
+      }
+      else if (apx_server_connection_mark_disconnected(conn))
+      {
+        apx_server_connection_disconnected_notification(conn);
+      }
+    }
+  }
+  adt_ary_destroy(&timed_out_connections);
+}
+
 /**
  * Called by cleanup_task thread (or from internal run function during unit test)
  */
 static void apx_connection_manager_cleanup_task_main(apx_connection_manager_t *self, int32_t num_inactive_connections)
 {
-  if (num_inactive_connections > 0)
+  for (int32_t i = 0; i < num_inactive_connections; i++)
   {
+    apx_server_connection_t *serverConnection = NULL;
     SPINLOCK_ENTER(self->lock);
     adt_list_elem_t *iter = adt_list_iter_first(&self->inactive_connections);
-    apx_server_connection_t *serverConnection = (apx_server_connection_t *)iter->pItem;
-    if ((apx_connection_base_get_num_pending_worker_commands(&serverConnection->base) == 0u))
+    while (iter != NULL)
     {
-      adt_list_erase(&self->inactive_connections, iter);
-      SPINLOCK_LEAVE(self->lock);
-      apx_server_t *server = serverConnection->parent;
-      uint32_t const connection_id = serverConnection->base.connection_id;
-      if (server != NULL)
+      apx_server_connection_t *candidate = (apx_server_connection_t *)iter->pItem;
+      if ((candidate != NULL) && (apx_connection_base_get_num_pending_worker_commands(&candidate->base) == 0u))
       {
-        apx_server_log(server, APX_LOG_LEVEL_DEBUG, "[%u] Connection cleanup started", connection_id);
+        adt_list_erase(&self->inactive_connections, iter);
+        serverConnection = candidate;
+        break;
       }
-      apx_connection_base_stop(&serverConnection->base);
-      apx_connection_base_close(&serverConnection->base);
-      if (server != NULL)
-      {
-        apx_server_flush_events(server);
-      }
-      apx_connection_base_delete(&serverConnection->base);
-      if (server != NULL)
-      {
-        apx_server_log(server, APX_LOG_LEVEL_DEBUG, "[%u] Connection cleanup complete", connection_id);
-      }
-      return;
+      iter = adt_list_iter_next(iter);
     }
     SPINLOCK_LEAVE(self->lock);
+    if (serverConnection == NULL)
+    {
+      break;
+    }
+    apx_server_t *server = serverConnection->parent;
+    uint32_t const connection_id = serverConnection->base.connection_id;
+    if (server != NULL)
+    {
+      apx_server_log(server, APX_LOG_LEVEL_DEBUG, "[%u] Connection cleanup started", connection_id);
+    }
+    apx_connection_base_stop(&serverConnection->base);
+    apx_connection_base_close(&serverConnection->base);
+    if (server != NULL)
+    {
+      apx_server_flush_events(server);
+    }
+    apx_connection_base_delete(&serverConnection->base);
+    if (server != NULL)
+    {
+      apx_server_log(server, APX_LOG_LEVEL_DEBUG, "[%u] Connection cleanup complete", connection_id);
+    }
   }
 }

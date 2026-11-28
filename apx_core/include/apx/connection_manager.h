@@ -40,6 +40,7 @@ typedef struct apx_connection_manager_tag
   adt_list_t inactive_connections; // Strong references to apx_server_connection_t
   uint32_t next_connection_id;
   uint32_t num_connections;
+  uint32_t handshake_timeout_ms;
   THREAD_T cleanup_thread; // garbage collector thread
   bool cleanup_thread_running; // when false it's time to shut down
   bool cleanup_thread_valid; // true if cleanup_thread is a valid variable
@@ -59,8 +60,11 @@ void apx_connection_manager_attach(apx_connection_manager_t *self, apx_server_co
 void apx_connection_manager_detach(apx_connection_manager_t *self, apx_server_connection_t *connection);
 apx_server_connection_t *apx_connection_manager_get_last_connection(apx_connection_manager_t const *self);
 uint32_t apx_connection_manager_get_num_connections(apx_connection_manager_t *self);
+void apx_connection_manager_set_handshake_timeout_ms(apx_connection_manager_t *self, uint32_t timeout_ms);
+uint32_t apx_connection_manager_get_handshake_timeout_ms(apx_connection_manager_t const *self);
 #ifdef UNIT_TEST
 void apx_connection_manager_run(apx_connection_manager_t *self);
+void apx_connection_manager_audit_handshake_timeouts(apx_connection_manager_t *self, uint64_t now_ns);
 #endif
 
 

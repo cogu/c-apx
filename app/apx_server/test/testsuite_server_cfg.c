@@ -74,6 +74,8 @@ static void test_check_config_invalid_multiple_provider_policy_warns(CuTest *tc)
 static void test_check_config_retired_max_num_events_warns(CuTest *tc);
 static void test_configure_server_max_concurrent_connections(CuTest *tc);
 static void test_check_config_invalid_max_concurrent_connections_warns(CuTest *tc);
+static void test_configure_server_handshake_timeout_ms(CuTest *tc);
+static void test_check_config_invalid_handshake_timeout_ms_warns(CuTest *tc);
 static void test_configure_server_cache(CuTest *tc);
 static void test_check_config_cache_warnings_and_legacy_keys(CuTest *tc);
 
@@ -114,6 +116,8 @@ CuSuite *testsuite_server_cfg(void)
   SUITE_ADD_TEST(suite, test_check_config_retired_max_num_events_warns);
   SUITE_ADD_TEST(suite, test_configure_server_max_concurrent_connections);
   SUITE_ADD_TEST(suite, test_check_config_invalid_max_concurrent_connections_warns);
+  SUITE_ADD_TEST(suite, test_configure_server_handshake_timeout_ms);
+  SUITE_ADD_TEST(suite, test_check_config_invalid_handshake_timeout_ms_warns);
   SUITE_ADD_TEST(suite, test_configure_server_cache);
   SUITE_ADD_TEST(suite, test_check_config_cache_warnings_and_legacy_keys);
   return suite;
@@ -1179,6 +1183,97 @@ static void test_check_config_cache_warnings_and_legacy_keys(CuTest *tc)
     tc, test_warning_collector_has(&collector, "Warning: Unknown configuration key 'apx-server.apx-cache-enabled'"));
   CuAssertTrue(
     tc, test_warning_collector_has(&collector, "Warning: Unknown configuration key 'apx-server.apx-cache-path'"));
+  dtl_dec_ref(cfg);
+
+  remove(filepath);
+}
+
+static void test_configure_server_handshake_timeout_ms(CuTest *tc)
+{
+  const char *filepath = "test_server_cfg_handshake_timeout.json";
+
+  // Hyphenated key
+  write_test_file(filepath, "{\"apx-server\": {\"handshake-timeout-ms\": 1500}}");
+  dtl_hv_t *cfg = NULL;
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_server_load_config(filepath, &cfg));
+  CuAssertPtrNotNull(tc, cfg);
+  test_warning_collector_t collector;
+  test_warning_collector_init(&collector);
+  apx_server_check_config_unknown_keys_cb(cfg, test_warning_cb, &collector);
+  CuAssertIntEquals(tc, 0, collector.count);
+
+  apx_server_t server;
+  apx_server_create(&server);
+  CuAssertUIntEquals(tc, APX_SERVER_DEFAULT_HANDSHAKE_TIMEOUT_MS, apx_server_get_handshake_timeout_ms(&server));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_server_configure(&server, cfg));
+  CuAssertUIntEquals(tc, 1500u, apx_server_get_handshake_timeout_ms(&server));
+  apx_server_destroy(&server);
+  dtl_dec_ref(cfg);
+
+  // Underscore alias + 0 (disabled)
+  write_test_file(filepath, "{\"apx-server\": {\"handshake_timeout_ms\": 0}}");
+  cfg = NULL;
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_server_load_config(filepath, &cfg));
+  test_warning_collector_init(&collector);
+  apx_server_check_config_unknown_keys_cb(cfg, test_warning_cb, &collector);
+  CuAssertIntEquals(tc, 0, collector.count);
+
+  apx_server_create(&server);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_server_configure(&server, cfg));
+  CuAssertUIntEquals(tc, 0u, apx_server_get_handshake_timeout_ms(&server));
+  apx_server_destroy(&server);
+  dtl_dec_ref(cfg);
+
+  remove(filepath);
+}
+
+static void test_check_config_invalid_handshake_timeout_ms_warns(CuTest *tc)
+{
+  test_warning_collector_t collector;
+  const char *filepath = "test_cfg_invalid_handshake_timeout.json";
+
+  // Negative integer
+  test_warning_collector_init(&collector);
+  write_test_file(filepath, "{\"apx-server\": {\"handshake-timeout-ms\": -5}}");
+  dtl_hv_t *cfg = NULL;
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_server_load_config(filepath, &cfg));
+  apx_server_check_config_unknown_keys_cb(cfg, test_warning_cb, &collector);
+  CuAssertIntEquals(tc, 1, collector.count);
+  CuAssertTrue(tc,
+    test_warning_collector_has(&collector,
+      "Warning: Invalid value '-5' for 'apx-server.handshake-timeout-ms' (expected non-negative integer); "
+      "defaulting to 3000"));
+  apx_server_t server;
+  apx_server_create(&server);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_server_configure(&server, cfg));
+  CuAssertUIntEquals(tc, APX_SERVER_DEFAULT_HANDSHAKE_TIMEOUT_MS, apx_server_get_handshake_timeout_ms(&server));
+  apx_server_destroy(&server);
+  dtl_dec_ref(cfg);
+
+  // String
+  test_warning_collector_init(&collector);
+  write_test_file(filepath, "{\"apx-server\": {\"handshake-timeout-ms\": \"fast\"}}");
+  cfg = NULL;
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_server_load_config(filepath, &cfg));
+  apx_server_check_config_unknown_keys_cb(cfg, test_warning_cb, &collector);
+  CuAssertIntEquals(tc, 1, collector.count);
+  CuAssertTrue(tc,
+    test_warning_collector_has(&collector,
+      "Warning: Invalid value 'fast' for 'apx-server.handshake-timeout-ms' (expected non-negative integer); "
+      "defaulting to 3000"));
+  dtl_dec_ref(cfg);
+
+  // Non-scalar
+  test_warning_collector_init(&collector);
+  write_test_file(filepath, "{\"apx-server\": {\"handshake-timeout-ms\": []}}");
+  cfg = NULL;
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_server_load_config(filepath, &cfg));
+  apx_server_check_config_unknown_keys_cb(cfg, test_warning_cb, &collector);
+  CuAssertIntEquals(tc, 1, collector.count);
+  CuAssertTrue(tc,
+    test_warning_collector_has(&collector,
+      "Warning: Invalid value '<non-scalar>' for 'apx-server.handshake-timeout-ms' (expected non-negative integer); "
+      "defaulting to 3000"));
   dtl_dec_ref(cfg);
 
   remove(filepath);

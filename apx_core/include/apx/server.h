@@ -141,6 +141,8 @@ void apx_server_set_multiple_provider_policy(apx_server_t *self, apx_multiple_pr
 apx_multiple_provider_policy_t apx_server_get_multiple_provider_policy(apx_server_t const *self);
 void apx_server_set_max_concurrent_connections(apx_server_t *self, uint32_t max_connections);
 uint32_t apx_server_get_max_concurrent_connections(apx_server_t const *self);
+void apx_server_set_handshake_timeout_ms(apx_server_t *self, uint32_t timeout_ms);
+uint32_t apx_server_get_handshake_timeout_ms(apx_server_t const *self);
 apx_error_t apx_server_reserve_definition_memory(apx_server_t *self, uint64_t size);
 void apx_server_release_definition_memory(apx_server_t *self, uint64_t size);
 apx_error_t apx_server_insert_modified_node_instance(apx_server_t *self, apx_node_instance_t *node_instance);

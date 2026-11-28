@@ -110,7 +110,10 @@ apx_error_t apx_server_connection_create(apx_server_connection_t *self,
     adt_list_create(&self->event_listeners, apx_connection_event_listener_vdelete);
     error_code = apx_connection_base_create(&self->base, APX_SERVER_MODE, base_connection_vtable, connection_interface);
     MUTEX_INIT(self->event_listener_lock);
+    MUTEX_INIT(self->state_lock);
     self->connection_state = APX_CONNECTION_STATE_CREATED;
+    self->connect_monotonic_time_ns = apx_get_monotonic_time_ns();
+    self->disconnected_notified = false;
     self->parent = NULL;
     self->last_error = APX_NO_ERROR;
     self->tag = NULL;
@@ -123,6 +126,7 @@ void apx_server_connection_destroy(apx_server_connection_t *self)
 {
   if (self != NULL)
   {
+    MUTEX_DESTROY(self->state_lock);
     MUTEX_DESTROY(self->event_listener_lock);
     adt_list_destroy(&self->event_listeners);
     apx_connection_base_destroy(&self->base);
@@ -256,7 +260,9 @@ void apx_server_connection_greeting_header_accepted_notification(apx_server_conn
 {
   if (self != NULL)
   {
+    MUTEX_LOCK(self->state_lock);
     self->connection_state = APX_CONNECTION_STATE_ACCEPTED;
+    MUTEX_UNLOCK(self->state_lock);
     apx_file_manager_connected(&self->base.file_manager);
     emit_protocol_header_accepted(self);
   }
@@ -266,8 +272,38 @@ void apx_server_connection_connected_notification(apx_server_connection_t *self)
 {
   if (self != NULL)
   {
+    uint64_t const now_ns = apx_get_monotonic_time_ns();
+    MUTEX_LOCK(self->state_lock);
     self->connection_state = APX_CONNECTION_STATE_CONNECTING;
+    self->connect_monotonic_time_ns = now_ns;
+    MUTEX_UNLOCK(self->state_lock);
   }
+}
+
+uint64_t apx_server_connection_get_connect_monotonic_time_ns(apx_server_connection_t const *self)
+{
+  if (self != NULL)
+  {
+    MUTEX_T *lock = (MUTEX_T *)&self->state_lock;
+    MUTEX_LOCK(*lock);
+    uint64_t const ts = self->connect_monotonic_time_ns;
+    MUTEX_UNLOCK(*lock);
+    return ts;
+  }
+  return 0u;
+}
+
+bool apx_server_connection_mark_disconnected(apx_server_connection_t *self)
+{
+  if (self != NULL)
+  {
+    MUTEX_LOCK(self->state_lock);
+    bool const first = !self->disconnected_notified;
+    self->disconnected_notified = true;
+    MUTEX_UNLOCK(self->state_lock);
+    return first;
+  }
+  return false;
 }
 
 apx_error_t apx_server_connection_disconnected_notification(apx_server_connection_t *self)
@@ -591,7 +627,11 @@ apx_connection_state_t apx_server_connection_get_connection_state(apx_server_con
 {
   if (self != NULL)
   {
-    return self->connection_state;
+    MUTEX_T *lock = (MUTEX_T *)&self->state_lock;
+    MUTEX_LOCK(*lock);
+    apx_connection_state_t const state = self->connection_state;
+    MUTEX_UNLOCK(*lock);
+    return state;
   }
   return APX_CONNECTION_STATE_CLOSED;
 }
@@ -604,6 +644,16 @@ void apx_server_connection_run(apx_server_connection_t *self)
   {
       // apx_connection_base_run_all(&self->base);
     apx_file_manager_run(&self->base.file_manager);
+  }
+}
+
+void apx_server_connection_set_connect_monotonic_time_ns(apx_server_connection_t *self, uint64_t time_ns)
+{
+  if (self != NULL)
+  {
+    MUTEX_LOCK(self->state_lock);
+    self->connect_monotonic_time_ns = time_ns;
+    MUTEX_UNLOCK(self->state_lock);
   }
 }
 #endif
@@ -1006,12 +1056,12 @@ static uint8_t const *parse_message(apx_server_connection_t *self, uint8_t const
 
       if (msg_end <= end)
       {
-        if (self->connection_state == APX_CONNECTION_STATE_ACCEPTED)
+        apx_connection_state_t const state = apx_server_connection_get_connection_state(self);
+        if (state == APX_CONNECTION_STATE_ACCEPTED)
         {
           *error_code = apx_connection_base_message_received(&self->base, msg_data, msg_size);
         }
-        else if ((self->connection_state == APX_CONNECTION_STATE_CREATED) ||
-          (self->connection_state == APX_CONNECTION_STATE_CONNECTING))
+        else if ((state == APX_CONNECTION_STATE_CREATED) || (state == APX_CONNECTION_STATE_CONNECTING))
         {
           if (process_greeting_message(self, msg_data, msg_size, error_code))
           {

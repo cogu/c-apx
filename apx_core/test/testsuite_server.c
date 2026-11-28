@@ -56,6 +56,7 @@ static void test_server_log_write_varargs(CuTest *tc);
 static void test_multiple_providers_policy_first_apx13(CuTest *tc);
 static void test_multiple_providers_policy_last_apx13(CuTest *tc);
 static void test_server_max_concurrent_connections(CuTest *tc);
+static void test_server_handshake_timeout_evicts_unaccepted_connections(CuTest *tc);
 static void test_definition_memory_budget(CuTest *tc);
 
 //////////////////////////////////////////////////////////////////////////////
@@ -124,6 +125,7 @@ CuSuite *testsuite_apx_server(void)
   SUITE_ADD_TEST(suite, test_multiple_providers_policy_first_apx13);
   SUITE_ADD_TEST(suite, test_multiple_providers_policy_last_apx13);
   SUITE_ADD_TEST(suite, test_server_max_concurrent_connections);
+  SUITE_ADD_TEST(suite, test_server_handshake_timeout_evicts_unaccepted_connections);
   SUITE_ADD_TEST(suite, test_definition_memory_budget);
 
   return suite;
@@ -1811,5 +1813,69 @@ static void test_server_rejects_definition_with_mismatched_node_name(CuTest *tc)
   CuAssertStrEquals(tc, "FileName", nack_name);
 
   apx_server_detach_connection(server, (apx_server_connection_t *)connection);
+  apx_server_delete(server);
+}
+
+static void test_server_handshake_timeout_evicts_unaccepted_connections(CuTest *tc)
+{
+  apx_server_t *server = apx_server_new();
+  CuAssertPtrNotNull(tc, server);
+  CuAssertUIntEquals(tc, APX_SERVER_DEFAULT_HANDSHAKE_TIMEOUT_MS, apx_server_get_handshake_timeout_ms(server));
+
+  server_log_spy_t log_spy;
+  memset(&log_spy, 0, sizeof(log_spy));
+  apx_server_event_listener_t listener;
+  memset(&listener, 0, sizeof(listener));
+  listener.arg = &log_spy;
+  listener.server_write_log = spy_on_log_write;
+  void *handle = apx_server_register_event_listener(server, &listener);
+  CuAssertPtrNotNull(tc, handle);
+
+  apx_server_set_max_concurrent_connections(server, 2u);
+  apx_server_set_handshake_timeout_ms(server, 500u);
+  CuAssertUIntEquals(tc, 500u, apx_server_get_handshake_timeout_ms(server));
+
+  uint64_t const base_ns = UINT64_C(10000000000);
+  apx_server_test_connection_t *silent = apx_server_test_connection_new();
+  apx_server_test_connection_t *greeted = apx_server_test_connection_new();
+  CuAssertPtrNotNull(tc, silent);
+  CuAssertPtrNotNull(tc, greeted);
+
+  apx_server_accept_connection(server, (apx_server_connection_t *)silent);
+  apx_server_connection_set_connect_monotonic_time_ns((apx_server_connection_t *)silent, base_ns);
+  apx_server_accept_connection(server, (apx_server_connection_t *)greeted);
+  apx_server_connection_set_connect_monotonic_time_ns((apx_server_connection_t *)greeted, base_ns);
+  CuAssertUIntEquals(tc, APX_NO_ERROR, apx_server_test_connection_send_greeting_header(greeted));
+  apx_server_test_connection_run(greeted);
+  CuAssertUIntEquals(tc, 2u, apx_connection_manager_get_num_connections(&server->connection_manager));
+
+  // Before timeout (400 ms elapsed): neither connection is evicted
+  apx_connection_manager_audit_handshake_timeouts(&server->connection_manager, base_ns + UINT64_C(400000000));
+  CuAssertUIntEquals(tc, 2u, apx_connection_manager_get_num_connections(&server->connection_manager));
+
+  // Past timeout (600 ms elapsed): silent connection is evicted, greeted connection remains active
+  apx_connection_manager_audit_handshake_timeouts(&server->connection_manager, base_ns + UINT64_C(600000000));
+  apx_server_flush_events(server);
+  CuAssertUIntEquals(tc, 1u, apx_connection_manager_get_num_connections(&server->connection_manager));
+  CuAssertIntEquals(tc, (int)APX_LOG_LEVEL_WARNING, (int)log_spy.level);
+  CuAssertPtrNotNull(tc, strstr(log_spy.msg, "Handshake timeout: closing inactive connection"));
+  apx_server_run(server);
+
+  // Reclaimed slot allows a new connection to be accepted
+  apx_server_test_connection_t *replacement = apx_server_test_connection_new();
+  CuAssertPtrNotNull(tc, replacement);
+  apx_server_accept_connection(server, (apx_server_connection_t *)replacement);
+  apx_server_connection_set_connect_monotonic_time_ns((apx_server_connection_t *)replacement, base_ns);
+  CuAssertUIntEquals(tc, 2u, apx_connection_manager_get_num_connections(&server->connection_manager));
+
+  // Disabling timeout (0 ms) prevents eviction of unaccepted connections
+  apx_server_set_handshake_timeout_ms(server, 0u);
+  apx_connection_manager_audit_handshake_timeouts(&server->connection_manager, base_ns + UINT64_C(60000000000));
+  CuAssertUIntEquals(tc, 2u, apx_connection_manager_get_num_connections(&server->connection_manager));
+
+  apx_server_detach_connection(server, (apx_server_connection_t *)greeted);
+  apx_server_detach_connection(server, (apx_server_connection_t *)replacement);
+  apx_server_run(server);
+  apx_server_unregister_event_listener(server, handle);
   apx_server_delete(server);
 }

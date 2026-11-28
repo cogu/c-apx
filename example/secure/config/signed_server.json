@@ -9,7 +9,8 @@
             "trusted-keys": [
                 "example/secure/nodes/keys/node_pubkey.pem"
             ]
-        }
+        },
+        "handshake-timeout-ms": 3000
     },
     "socket-server-extension": {
         "enabled": true,

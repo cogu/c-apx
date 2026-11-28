@@ -1,12 +1,13 @@
 {
     "apx-server": {
-    "cache": {
-        "level": 0,
-        "path": "",
-        "max-versions-per-node": 10,
-        "max-size-mb": 64
+        "cache": {
+            "level": 0,
+            "path": "",
+            "max-versions-per-node": 10,
+            "max-size-mb": 64
         },
-        "multiple-provider-policy": "first"
+        "multiple-provider-policy": "first",
+        "handshake-timeout-ms": 3000
     },
     "socket-server-extension": {
         "enabled": true,

@@ -34,7 +34,7 @@ static const char *const m_apx_server_keys[] = {"security", "security.require-si
   "require_signed_nodes", "trusted-keys", "trusted_keys", "cache", "cache.level", "cache.path",
   "cache.max-versions-per-node", "cache.max_versions_per_node", "cache.max-size-mb", "cache.max_size_mb",
   "multiple-provider-policy", "multiple_provider_policy", "max-concurrent-connections", "max_concurrent_connections",
-  NULL};
+  "handshake-timeout-ms", "handshake_timeout_ms", NULL};
 
 static const char *const m_security_keys[] = {
   "require-signed-nodes", "require_signed_nodes", "trusted-keys", "trusted_keys", NULL};
@@ -178,6 +178,25 @@ apx_error_t apx_server_configure(struct apx_server_tag *server, dtl_hv_t const *
         if (ok && val > 0 && val <= (int64_t)APX_SERVER_MAX_CONCURRENT_CONNECTIONS_LIMIT)
         {
           apx_server_set_max_concurrent_connections(srv, (uint32_t)val);
+        }
+      }
+    }
+    dtl_dv_t *handshake_dv = dtl_hv_get_cstr(server_hv, "handshake-timeout-ms");
+    if (handshake_dv == NULL)
+    {
+      handshake_dv = dtl_hv_get_cstr(server_hv, "handshake_timeout_ms");
+    }
+    if (handshake_dv != NULL && dtl_dv_type(handshake_dv) == DTL_DV_SCALAR)
+    {
+      dtl_sv_t *sv = (dtl_sv_t *)handshake_dv;
+      dtl_sv_type_id sv_type = dtl_sv_type(sv);
+      if (sv_type == DTL_SV_I32 || sv_type == DTL_SV_U32 || sv_type == DTL_SV_I64 || sv_type == DTL_SV_U64)
+      {
+        bool ok = false;
+        int64_t val = dtl_sv_to_i64(sv, &ok);
+        if (ok && val >= 0 && val <= (int64_t)UINT32_MAX)
+        {
+          apx_server_set_handshake_timeout_ms(srv, (uint32_t)val);
         }
       }
     }
@@ -566,6 +585,38 @@ static void check_apx_server_config(dtl_hv_t *server_hv, apx_config_warning_cb c
         "defaulting to %u",
         (unsigned int)APX_SERVER_MAX_CONCURRENT_CONNECTIONS_LIMIT,
         (unsigned int)APX_SERVER_DEFAULT_MAX_CONCURRENT_CONNECTIONS);
+    }
+  }
+
+  dtl_dv_t *handshake_dv = dtl_hv_get_cstr(server_hv, "handshake-timeout-ms");
+  if (handshake_dv == NULL)
+  {
+    handshake_dv = dtl_hv_get_cstr(server_hv, "handshake_timeout_ms");
+  }
+  if (handshake_dv != NULL)
+  {
+    if (dtl_dv_type(handshake_dv) == DTL_DV_SCALAR)
+    {
+      dtl_sv_t *sv = (dtl_sv_t *)handshake_dv;
+      dtl_sv_type_id sv_type = dtl_sv_type(sv);
+      bool is_int = (sv_type == DTL_SV_I32 || sv_type == DTL_SV_U32 || sv_type == DTL_SV_I64 || sv_type == DTL_SV_U64);
+      bool ok = false;
+      int64_t val = dtl_sv_to_i64(sv, &ok);
+      if (!is_int || !ok || val < 0 || val > (int64_t)UINT32_MAX)
+      {
+        const char *val_str = dtl_sv_to_cstr(sv, &ok);
+        emit_warning(cb, arg,
+          "Warning: Invalid value '%s' for 'apx-server.handshake-timeout-ms' (expected non-negative integer); "
+          "defaulting to %u",
+          (val_str != NULL) ? val_str : "", (unsigned int)APX_SERVER_DEFAULT_HANDSHAKE_TIMEOUT_MS);
+      }
+    }
+    else
+    {
+      emit_warning(cb, arg,
+        "Warning: Invalid value '<non-scalar>' for 'apx-server.handshake-timeout-ms' (expected non-negative integer); "
+        "defaulting to %u",
+        (unsigned int)APX_SERVER_DEFAULT_HANDSHAKE_TIMEOUT_MS);
     }
   }
 

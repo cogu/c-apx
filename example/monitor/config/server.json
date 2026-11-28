@@ -3,7 +3,8 @@
         "cache": {
             "level": 0,
             "path": ""
-        }
+        },
+        "handshake-timeout-ms": 3000
     },
     "socket-server-extension": {
         "enabled": true,

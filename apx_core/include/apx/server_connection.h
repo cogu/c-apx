@@ -38,6 +38,9 @@ typedef struct apx_server_connection_tag
   struct apx_server_tag *parent;
   adt_str_t *tag; // optional tag
   apx_connection_state_t connection_state;
+  uint64_t connect_monotonic_time_ns;
+  bool disconnected_notified;
+  MUTEX_T state_lock;
   apx_error_t last_error;
   MUTEX_T event_listener_lock;
   adt_list_t event_listeners;  // strong references to apx_connection_event_listener_t
@@ -78,6 +81,8 @@ apx_size_t apx_server_connection_get_num_header_size(apx_server_connection_t con
 void apx_server_connection_set_rmf_proto_id(apx_server_connection_t *self, rmf_version_id_t version_id);
 rmf_version_id_t apx_server_connection_get_rmf_proto_id(apx_server_connection_t const *self);
 apx_connection_state_t apx_server_connection_get_connection_state(apx_server_connection_t const *self);
+uint64_t apx_server_connection_get_connect_monotonic_time_ns(apx_server_connection_t const *self);
+bool apx_server_connection_mark_disconnected(apx_server_connection_t *self);
 apx_error_t apx_server_connection_get_last_error(apx_server_connection_t const *self);
 void apx_server_connection_set_tag(apx_server_connection_t *self, char const *tag);
 adt_str_t *apx_server_connection_get_tag(
@@ -114,6 +119,7 @@ void apx_server_connection_process_file_closed_event(apx_server_connection_t *se
 /*** UNIT TEST API ***/
 #ifdef UNIT_TEST
 void apx_server_connection_run(apx_server_connection_t *self);
+void apx_server_connection_set_connect_monotonic_time_ns(apx_server_connection_t *self, uint64_t time_ns);
 
 
 #endif
