@@ -69,9 +69,12 @@ Command-Line Options
        Works with signed or unsigned definitions and requires a compression-capable server.
        Signal data and initial values remain uncompressed; there is no automatic fallback.
    * - ``--check``
-     - Parse and compile the APX definition file, report the number of provide and require ports,
-       and exit without connecting to a server or starting the local JSON message server. If an
-       error is detected along the way, report the line number and error details.
+     - Parse and compile each given APX definition file independently one at a time (e.g.
+       ``apx-node --check *.apx``), report the number of provide and require ports for each valid
+       file, and exit without connecting to a server or starting the local JSON message server.
+       Cross-file provide-port ambiguity warnings and duplicate node-name checks are not performed
+       in ``--check`` mode. If an error is detected in a file, report the line number and error
+       details, continue checking remaining files, and exit with a non-zero status.
    * - ``--vsock <cid>:<port>``
      - Connect to ``apx-server`` using Linux VSOCK (AF_VSOCK) transport (Linux only; unsupported on Windows).
        The ``<cid>`` parameter can be a numeric Context ID or alias: ``host`` (2), ``local`` (1, requires

@@ -286,3 +286,42 @@ def test_apx_node_check_parse_error_diagnostic_caret(apx_node_bin, tmp_path):
     assert '    P"Rec"{"A"C"B"Z}\n                  ^\n' in proc.stderr
 
 
+def test_apx_node_check_multiple_files_isolated_and_continues_on_error(apx_node_bin, tmp_path):
+    """Test --check validates each file independently without cross-file ambiguity warnings or
+    duplicate node-name errors, and continues checking remaining files after a failure."""
+    file_a = tmp_path / "node_a.apx"
+    file_b = tmp_path / "node_b.apx"
+    file_bad = tmp_path / "node_bad.apx"
+
+    # Both files share the same node name AND provide-port name; --check checks each one in isolation.
+    file_a.write_text('APX/1.3\nN"SharedName"\nP"SharedPort"S:=1\n')
+    file_b.write_text('APX/1.3\nN"SharedName"\nP"SharedPort"S:=2\nR"InPort"C:=0\n')
+    file_bad.write_text('APX/1.3\nN"BrokenNode"\nP"BadPort"???\n')
+
+    ok_proc = subprocess.run(
+        [apx_node_bin, "--check", str(file_a), str(file_b)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert ok_proc.returncode == 0, ok_proc.stderr
+    assert "SharedName: Provide-Ports: 1, Require-Ports: 0" in ok_proc.stdout
+    assert "SharedName: Provide-Ports: 1, Require-Ports: 1" in ok_proc.stdout
+    assert "Ambiguous" not in ok_proc.stderr
+    assert ok_proc.stderr == ""
+
+    # When an earlier file fails, --check still validates the remaining files and exits with code 1.
+    mixed_proc = subprocess.run(
+        [apx_node_bin, "--check", str(file_bad), str(file_a)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert mixed_proc.returncode == 1
+    assert f"Parsing {file_bad}" in mixed_proc.stdout and "Failed" in mixed_proc.stdout
+    assert f"Parsing {file_a}" in mixed_proc.stdout
+    assert "SharedName: Provide-Ports: 1, Require-Ports: 0" in mixed_proc.stdout
+    assert "Error on line 3" in mixed_proc.stderr
+
+
+

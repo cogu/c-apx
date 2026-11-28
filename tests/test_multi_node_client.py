@@ -271,9 +271,9 @@ def test_multi_node_apx_node_ambiguous_provide_port_warning_and_ignore(
         encoding="utf-8",
     )
 
-    # 1. --check with multiple files reports both nodes and warns about the ambiguous provide port
+    # 1. --check validates each file independently (no cross-file ambiguity warnings or duplicate-node errors)
     check_ok = subprocess.run(
-        [apx_node_bin, "--check", str(node1_def), str(node2_def)],
+        [apx_node_bin, "--check", str(node1_def), str(node2_def), str(dup_node1_def)],
         capture_output=True,
         text=True,
         timeout=3.0,
@@ -281,17 +281,18 @@ def test_multi_node_apx_node_ambiguous_provide_port_warning_and_ignore(
     assert check_ok.returncode == 0, check_ok.stderr
     assert "AmbNode1: Provide-Ports: 2, Require-Ports: 0" in check_ok.stdout
     assert "AmbNode2: Provide-Ports: 2, Require-Ports: 0" in check_ok.stdout
-    assert "Ambiguous provide-port 'SharedSig'" in check_ok.stderr
+    assert "AmbNode1: Provide-Ports: 1, Require-Ports: 0" in check_ok.stdout
+    assert "Ambiguous provide-port" not in check_ok.stderr
 
-    # 2. --check with duplicate node name fails cleanly
-    check_dup = subprocess.run(
-        [apx_node_bin, "--check", str(node1_def), str(dup_node1_def)],
+    # 2. Live multi-node startup with duplicate node names fails cleanly
+    run_dup = subprocess.run(
+        [apx_node_bin, "-c", apx_server.socket_path, "--no-bind", str(node1_def), str(dup_node1_def)],
         capture_output=True,
         text=True,
         timeout=3.0,
     )
-    assert check_dup.returncode != 0
-    assert "already exists" in check_dup.stderr.lower()
+    assert run_dup.returncode != 0
+    assert "already exists" in run_dup.stderr.lower()
 
     # 3. Live multi-node apx-node: warns, starts cleanly, unambiguous ports work, ambiguous port ignored
     multi_node = spawn_apx_node([node1_def, node2_def], bind=True)

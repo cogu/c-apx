@@ -53,6 +53,7 @@
 // PRIVATE FUNCTION PROTOTYPES
 //////////////////////////////////////////////////////////////////////////////
 static argparse_result_t argparse_cbk(const char *short_name, const char *long_name, const char *value);
+static int check_definition_files(void);
 static adt_str_t *read_definition_file(adt_str_t *path);
 static void print_version(void);
 static void print_usage(const char *arg0);
@@ -174,30 +175,22 @@ int main(int argc, char **argv)
         retval = 1;
       }
     }
+    else if (m_check)
+    {
+      retval = check_definition_files();
+      goto SHUTDOWN;
+    }
     else
     {
-      if (!m_check)
-      {
-        printf("Initializing APX connection...");
-      }
+      printf("Initializing APX connection...");
       m_apx_connection = apx_connection_new();
       if (m_apx_connection != NULL)
       {
-        if (!m_check)
-        {
-          printf("OK\n");
-        }
+        printf("OK\n");
       }
       else
       {
-        if (!m_check)
-        {
-          printf("Failed\n");
-        }
-        else
-        {
-          fprintf(stderr, "Error: Failed to initialize APX runtime\n");
-        }
+        printf("Failed\n");
         retval = 1;
         goto SHUTDOWN;
       }
@@ -294,10 +287,6 @@ int main(int argc, char **argv)
           printf("\t%s: Provide-Ports: %d, Require-Ports: %d\n", apx_node_instance_get_name(node_instance),
             (int)num_provide_ports, (int)num_require_ports);
         }
-      }
-      if (m_check)
-      {
-        goto SHUTDOWN;
       }
       if (m_use_vsock)
       {
@@ -609,6 +598,58 @@ static argparse_result_t argparse_cbk(const char *short_name, const char *long_n
     }
   }
   return ARGPARSE_SUCCESS;
+}
+
+/**
+ * Validates each definition file independently in its own APX runtime instance.
+ */
+static int check_definition_files(void)
+{
+  int retval = 0;
+  int32_t const num_files = adt_ary_length(&m_definition_files);
+  for (int32_t i = 0; i < num_files; i++)
+  {
+    adt_str_t *def_path = (adt_str_t *)adt_ary_value(&m_definition_files, i);
+    adt_str_t *definition_str = read_definition_file(def_path);
+    if (definition_str == NULL)
+    {
+      fprintf(stderr, "Error: Could not read file '%s'\n", adt_str_cstr(def_path));
+      retval = 1;
+      continue;
+    }
+    apx_connection_t *check_conn = apx_connection_new();
+    if (check_conn == NULL)
+    {
+      adt_str_delete(definition_str);
+      fprintf(stderr, "Error: Failed to initialize APX runtime\n");
+      return 1;
+    }
+    printf("Parsing %s (%d bytes)...", adt_str_cstr(def_path), adt_str_size(definition_str));
+    apx_error_t const rc = apx_connection_attach_node(check_conn, definition_str);
+    adt_str_delete(definition_str);
+    if (rc != APX_NO_ERROR)
+    {
+      int32_t const error_line = apx_connection_get_last_error_line(check_conn);
+      printf("Failed\n");
+      print_parser_warnings_and_errors(check_conn, adt_str_cstr(def_path), error_line, rc);
+      retval = 1;
+    }
+    else
+    {
+      printf("OK\n");
+      print_parser_warnings_and_errors(check_conn, adt_str_cstr(def_path), 0, APX_NO_ERROR);
+      apx_node_instance_t *node_instance = apx_connection_get_last_attached_node(check_conn);
+      if (node_instance != NULL)
+      {
+        apx_size_t const num_provide_ports = apx_node_instance_get_num_provide_ports(node_instance);
+        apx_size_t const num_require_ports = apx_node_instance_get_num_require_ports(node_instance);
+        printf("\t%s: Provide-Ports: %d, Require-Ports: %d\n", apx_node_instance_get_name(node_instance),
+          (int)num_provide_ports, (int)num_require_ports);
+      }
+    }
+    apx_connection_delete(check_conn);
+  }
+  return retval;
 }
 
 /**
