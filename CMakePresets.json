@@ -11,14 +11,14 @@
       "hidden": true,
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
+      "toolchainFile": "${sourceDir}/cmake/clang-toolchain.cmake",
       "cacheVariables": {
-        "CMAKE_C_COMPILER": "clang-21",
         "CMAKE_EXPORT_COMPILE_COMMANDS": true
       }
     },
     {
       "name": "clang-debug",
-      "displayName": "Clang 21 Debug (Apps)",
+      "displayName": "Clang Debug (Apps)",
       "inherits": "clang-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
@@ -26,7 +26,7 @@
     },
     {
       "name": "clang-release",
-      "displayName": "Clang 21 Release (Apps)",
+      "displayName": "Clang Release (Apps)",
       "inherits": "clang-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
@@ -34,7 +34,7 @@
     },
     {
       "name": "clang-test",
-      "displayName": "Clang 21 Unit Tests",
+      "displayName": "Clang Unit Tests",
       "inherits": "clang-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
@@ -43,7 +43,7 @@
     },
     {
       "name": "clang-test-miniz",
-      "displayName": "Clang 21 Unit Tests (miniz)",
+      "displayName": "Clang Unit Tests (miniz)",
       "inherits": "clang-test",
       "cacheVariables": {
         "APX_COMPRESSION_BACKEND": "miniz"
@@ -51,7 +51,7 @@
     },
     {
       "name": "clang-debug-miniz",
-      "displayName": "Clang 21 Debug (Apps, miniz)",
+      "displayName": "Clang Debug (Apps, miniz)",
       "inherits": "clang-debug",
       "cacheVariables": {
         "APX_COMPRESSION_BACKEND": "miniz"
@@ -59,7 +59,7 @@
     },
     {
       "name": "clang-asan",
-      "displayName": "Clang 21 Address and Undefined Behavior Sanitizers",
+      "displayName": "Clang Address and Undefined Behavior Sanitizers",
       "inherits": "clang-debug",
       "cacheVariables": {
         "APX_SANITIZERS": "address,undefined"
@@ -67,7 +67,7 @@
     },
     {
       "name": "clang-tsan",
-      "displayName": "Clang 21 Thread Sanitizer",
+      "displayName": "Clang Thread Sanitizer",
       "inherits": "clang-debug",
       "cacheVariables": {
         "APX_SANITIZERS": "thread"
@@ -75,10 +75,10 @@
     },
     {
       "name": "clang-tidy",
-      "displayName": "Clang 21 Static Analysis",
+      "displayName": "Clang Static Analysis",
       "inherits": "clang-test",
       "cacheVariables": {
-        "CMAKE_C_CLANG_TIDY": "clang-tidy-21"
+        "APX_ENABLE_CLANG_TIDY": true
       }
     },
     {
