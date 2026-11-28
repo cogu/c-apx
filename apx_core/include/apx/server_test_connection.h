@@ -49,6 +49,7 @@ void apx_server_test_connection_delete(apx_server_test_connection_t *self);
 apx_connection_type_t apx_server_test_connection_get_connection_type(apx_server_test_connection_t const *self);
 apx_size_t apx_server_test_connection_get_num_header_size(apx_server_test_connection_t const *self);
 rmf_version_id_t apx_server_test_connection_get_rmf_proto_id(apx_server_test_connection_t const *self);
+apx_error_t apx_server_test_connection_get_last_error(apx_server_test_connection_t const *self);
 
 
 // BaseConnection API

@@ -45,6 +45,7 @@ static void test_legacy_greeting_without_headers_is_accepted(CuTest *tc);
 static void test_legacy_num_header_format_is_parsed_from_greeting_header(CuTest *tc);
 static void test_legacy_greeting_rejects_message_size(CuTest *tc);
 static void test_greeting_rejects_invalid_message_format(CuTest *tc);
+static void test_greeting_rejects_16bit_message_format(CuTest *tc);
 static void test_default_connection_type_is_parsed_from_greeting_header(CuTest *tc);
 static void test_monitor_connection_type_is_parsed_from_greeting_header(CuTest *tc);
 static void test_event_connection_type_is_parsed_from_greeting_header(CuTest *tc);
@@ -54,6 +55,7 @@ static void test_port_count_files_published_for_apx13_node(CuTest *tc);
 static void test_server_files_wait_when_provide_file_published_after_definition(CuTest *tc);
 static void test_incomplete_initial_provide_data_sends_nack(CuTest *tc);
 static void test_incomplete_initial_definition_write_sends_nack(CuTest *tc);
+static void test_queued_port_definition_sends_nack(CuTest *tc);
 static void test_mid_definition_provide_file_not_opened_before_definition_parsed(CuTest *tc);
 static void assert_nack_packet(
   CuTest *tc, adt_bytearray_t const *packet, apx_error_t expected_error, char const *expected_name);
@@ -85,6 +87,7 @@ CuSuite *testsuite_apx_server_connection(void)
   SUITE_ADD_TEST(suite, test_legacy_num_header_format_is_parsed_from_greeting_header);
   SUITE_ADD_TEST(suite, test_legacy_greeting_rejects_message_size);
   SUITE_ADD_TEST(suite, test_greeting_rejects_invalid_message_format);
+  SUITE_ADD_TEST(suite, test_greeting_rejects_16bit_message_format);
   SUITE_ADD_TEST(suite, test_default_connection_type_is_parsed_from_greeting_header);
   SUITE_ADD_TEST(suite, test_monitor_connection_type_is_parsed_from_greeting_header);
   SUITE_ADD_TEST(suite, test_event_connection_type_is_parsed_from_greeting_header);
@@ -94,6 +97,7 @@ CuSuite *testsuite_apx_server_connection(void)
   SUITE_ADD_TEST(suite, test_server_files_wait_when_provide_file_published_after_definition);
   SUITE_ADD_TEST(suite, test_incomplete_initial_provide_data_sends_nack);
   SUITE_ADD_TEST(suite, test_incomplete_initial_definition_write_sends_nack);
+  SUITE_ADD_TEST(suite, test_queued_port_definition_sends_nack);
   SUITE_ADD_TEST(suite, test_mid_definition_provide_file_not_opened_before_definition_parsed);
 
   return suite;
@@ -673,36 +677,32 @@ static void test_remotefile_protocol_version_is_parsed_from_greeting_header(CuTe
 static void test_message_format_is_parsed_from_greeting_header(CuTest *tc)
 {
   char const *const attributes[] = {"Message-Size", "NumHeader-Format"};
-  unsigned int const sizes[] = {16u, 32u};
   char const *const separators[] = {"", " "};
   uint32_t const connection_id = 42u;
 
   for (size_t i = 0u; i < sizeof(attributes) / sizeof(attributes[0]); i++)
   {
-    for (size_t j = 0u; j < sizeof(sizes) / sizeof(sizes[0]); j++)
+    for (size_t k = 0u; k < sizeof(separators) / sizeof(separators[0]); k++)
     {
-      for (size_t k = 0u; k < sizeof(separators) / sizeof(separators[0]); k++)
-      {
-        char greeting[RMF_GREETING_MAX_LEN];
-        snprintf(greeting, sizeof(greeting), "RMFP/1.1\n%s:%s%u\n\n", attributes[i], separators[k], sizes[j]);
-        apx_server_test_connection_t *connection = apx_server_test_connection_new();
-        CuAssertPtrNotNull(tc, connection);
-        apx_server_test_connection_set_connection_id(connection, connection_id);
-        apx_connection_base_start(&connection->base.base);
-        CuAssertUIntEquals(
-          tc, APX_NO_ERROR, apx_server_test_connection_send_custom_greeting_header(connection, greeting));
-        CuAssertUIntEquals(tc, RMF_PROTOCOL_VERSION_ID_1_1, apx_server_test_connection_get_rmf_proto_id(connection));
-        CuAssertUIntEquals(tc, sizes[j] / 8u, apx_server_test_connection_get_num_header_size(connection));
-        apx_server_test_connection_run(connection);
-        CuAssertIntEquals(tc, 1, apx_server_test_connection_log_length(connection));
-        adt_bytearray_t *packet = apx_server_test_connection_get_log_packet(connection, 0);
-        CuAssertPtrNotNull(tc, packet);
-        CuAssertIntEquals(tc, 13, adt_bytearray_length(packet));
-        uint8_t const *data = adt_bytearray_const_data(packet);
-        CuAssertUIntEquals(tc, RMF_CMD_ACCEPT_HEADER, unpackLE(data + 5u, UINT32_SIZE));
-        CuAssertUIntEquals(tc, connection_id, unpackLE(data + 9u, UINT32_SIZE));
-        apx_server_test_connection_delete(connection);
-      }
+      char greeting[RMF_GREETING_MAX_LEN];
+      snprintf(greeting, sizeof(greeting), "RMFP/1.1\n%s:%s32\n\n", attributes[i], separators[k]);
+      apx_server_test_connection_t *connection = apx_server_test_connection_new();
+      CuAssertPtrNotNull(tc, connection);
+      apx_server_test_connection_set_connection_id(connection, connection_id);
+      apx_connection_base_start(&connection->base.base);
+      CuAssertUIntEquals(
+        tc, APX_NO_ERROR, apx_server_test_connection_send_custom_greeting_header(connection, greeting));
+      CuAssertUIntEquals(tc, RMF_PROTOCOL_VERSION_ID_1_1, apx_server_test_connection_get_rmf_proto_id(connection));
+      CuAssertUIntEquals(tc, UINT32_SIZE, apx_server_test_connection_get_num_header_size(connection));
+      apx_server_test_connection_run(connection);
+      CuAssertIntEquals(tc, 1, apx_server_test_connection_log_length(connection));
+      adt_bytearray_t *packet = apx_server_test_connection_get_log_packet(connection, 0);
+      CuAssertPtrNotNull(tc, packet);
+      CuAssertIntEquals(tc, 13, adt_bytearray_length(packet));
+      uint8_t const *data = adt_bytearray_const_data(packet);
+      CuAssertUIntEquals(tc, RMF_CMD_ACCEPT_HEADER, unpackLE(data + 5u, UINT32_SIZE));
+      CuAssertUIntEquals(tc, connection_id, unpackLE(data + 9u, UINT32_SIZE));
+      apx_server_test_connection_delete(connection);
     }
   }
 }
@@ -744,8 +744,9 @@ static void test_legacy_greeting_rejects_message_size(CuTest *tc)
 {
   apx_server_test_connection_t *connection = apx_server_test_connection_new();
   CuAssertPtrNotNull(tc, connection);
-  CuAssertUIntEquals(tc, APX_PARSE_ERROR,
+  CuAssertUIntEquals(tc, APX_INVALID_HEADER_ERROR,
     apx_server_test_connection_send_custom_greeting_header(connection, "RMFP/1.0\nMessage-Size: 32\n\n"));
+  CuAssertUIntEquals(tc, APX_INVALID_HEADER_ERROR, apx_server_test_connection_get_last_error(connection));
   apx_server_test_connection_delete(connection);
 }
 
@@ -762,10 +763,35 @@ static void test_greeting_rejects_invalid_message_format(CuTest *tc)
       apx_server_test_connection_t *connection = apx_server_test_connection_new();
       CuAssertPtrNotNull(tc, connection);
       CuAssertUIntEquals(
-        tc, APX_PARSE_ERROR, apx_server_test_connection_send_custom_greeting_header(connection, greeting));
+        tc, APX_INVALID_HEADER_ERROR, apx_server_test_connection_send_custom_greeting_header(connection, greeting));
+      CuAssertUIntEquals(tc, APX_INVALID_HEADER_ERROR, apx_server_test_connection_get_last_error(connection));
       CuAssertIntEquals(tc, 0, apx_server_test_connection_log_length(connection));
       apx_server_test_connection_delete(connection);
     }
+  }
+}
+
+static void test_greeting_rejects_16bit_message_format(CuTest *tc)
+{
+  char const *const greetings[] = {
+    "RMFP/1.1\nMessage-Size: 16\n\n",
+    "RMFP/1.1\nMessage-Size:16\n\n",
+    "RMFP/1.1\nNumHeader-Format: 16\n\n",
+    "RMFP/1.1\nNumHeader-Format:16\n\n",
+    "RMFP/1.0\nNumHeader-Format: 16\n\n",
+    "RMFP/1.0\nNumHeader-Format:16\n\n",
+  };
+  for (size_t i = 0u; i < sizeof(greetings) / sizeof(greetings[0]); i++)
+  {
+    apx_server_test_connection_t *connection = apx_server_test_connection_new();
+    CuAssertPtrNotNull(tc, connection);
+    CuAssertUIntEquals(
+      tc, APX_NOT_IMPLEMENTED_ERROR, apx_server_test_connection_send_custom_greeting_header(connection, greetings[i]));
+    CuAssertUIntEquals(tc, APX_NOT_IMPLEMENTED_ERROR, apx_server_test_connection_get_last_error(connection));
+    CuAssertUIntEquals(tc, UINT32_SIZE, apx_server_test_connection_get_num_header_size(connection));
+    CuAssertTrue(tc, apx_server_connection_get_connection_state(&connection->base) != APX_CONNECTION_STATE_ACCEPTED);
+    CuAssertIntEquals(tc, 0, apx_server_test_connection_log_length(connection));
+    apx_server_test_connection_delete(connection);
   }
 }
 
@@ -1220,6 +1246,47 @@ static void test_incomplete_initial_definition_write_sends_nack(CuTest *tc)
       tc, apx_server_test_connection_get_log_packet(connection, 0), APX_FILE_NOT_COMPLETE_ERROR, "TestNode1");
     apx_node_manager_t *node_manager = apx_server_test_connection_get_node_manager(connection);
     CuAssertPtrEquals(tc, NULL, apx_node_manager_find(node_manager, "TestNode1"));
+
+    apx_server_test_connection_delete(connection);
+  }
+}
+
+static void test_queued_port_definition_sends_nack(CuTest *tc)
+{
+  char const *const definitions[] = {
+    "APX/1.2\n"
+    "N\"QueuedNode\"\n"
+    "P\"QueuedOut\"C:Q[10]\n",
+    "APX/1.2\n"
+    "N\"QueuedNode\"\n"
+    "R\"QueuedIn\"C:Q[5]\n",
+  };
+  int const open_request_size = 13;
+
+  for (size_t i = 0u; i < sizeof(definitions) / sizeof(definitions[0]); ++i)
+  {
+    apx_size_t const definition_size = (apx_size_t)strlen(definitions[i]);
+    apx_server_test_connection_t *connection = create_greeted_test_connection(tc);
+
+    CuAssertIntEquals(tc, APX_NO_ERROR,
+      apx_server_test_connection_publish_remote_file(
+        connection, APX_DEFINITION_ADDRESS_START, "QueuedNode.apx", definition_size));
+    apx_server_test_connection_run(connection);
+    CuAssertIntEquals(tc, 1u, apx_server_test_connection_log_length(connection));
+    CuAssertIntEquals(
+      tc, open_request_size, adt_bytearray_length(apx_server_test_connection_get_log_packet(connection, 0)));
+    apx_server_test_connection_clear_log(connection);
+
+    CuAssertIntEquals(tc, APX_NO_ERROR,
+      apx_server_test_connection_write_remote_data(
+        connection, APX_DEFINITION_ADDRESS_START, (uint8_t const *)definitions[i], definition_size));
+    apx_server_test_connection_run(connection);
+
+    CuAssertIntEquals(tc, 1u, apx_server_test_connection_log_length(connection));
+    assert_nack_packet(
+      tc, apx_server_test_connection_get_log_packet(connection, 0), APX_NOT_IMPLEMENTED_ERROR, "QueuedNode");
+    apx_node_manager_t *node_manager = apx_server_test_connection_get_node_manager(connection);
+    CuAssertPtrEquals(tc, NULL, apx_node_manager_find(node_manager, "QueuedNode"));
 
     apx_server_test_connection_delete(connection);
   }

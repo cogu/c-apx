@@ -466,9 +466,9 @@ Logical-definition capture and structured rejection events are owned by item 16.
 * **Verification & Tests**:
   * Update `test_server_files_wait_for_complete_initial_provide_data` in `apx_core/test/testsuite_server_connection.c` (which currently assumes a partial `.out` write keeps state in `APX_DATA_STATE_WAITING_FOR_FILE_DATA` without error/NACK) and add C unit and Python integration tests covering `RMF_CMD_NACK_MSG` (`APX_FILE_NOT_COMPLETE_ERROR`) for both `.apx` and `.out` incomplete initial writes.
 
-## 24. Reject Unimplemented Queued Ports and `NumHeader16` Framing with `APX_NOT_IMPLEMENTED_ERROR`
+## 24. Reject Unimplemented Queued Ports and `NumHeader16` Framing with `APX_NOT_IMPLEMENTED_ERROR` (Completed)
 
-* **Status:** Proposed safety guard for `v0.4.0` while full feature support is deferred to `v0.6.0` (see `Release v0.6.0`, Items 2 and 3).
+* **Status:** Completed. `apx_core/src/node_manager.c` now rejects queued ports (`queue_length > 0`) during node building (and binary cache restoration) with `APX_NOT_IMPLEMENTED_ERROR` while reporting the offending line number and sending `RMF_CMD_NACK_MSG`, and `apx_core/src/server_connection.c` rejects 16-bit header negotiation (`Message-Size: 16` / `NumHeader-Format: 16`) with `APX_NOT_IMPLEMENTED_ERROR` (exposed via `apx_server_connection_get_last_error`). Covered by C unit tests (`testsuite_node_manager_client.c`, `testsuite_node_manager_server.c`, `testsuite_server_connection.c`) and Python integration tests (`test_apx_node_check.py`, `test_server_definition_events.py`). Full feature support remains deferred to `v0.6.0` (see `Release v0.6.0`, Items 2 and 3).
 * **Reject Queued Ports (`Q[n]`) Explicitly**:
   * Currently queued attributes are parsed in `apx_core/src/attribute_parser.c` (`queue_length > 0`) and compiled in `apx_core/src/compiler.c` (`apx_compiler_compile_port()`), causing initializer writes to corrupt queue prefix bytes and only failing later during server routing in `apx_core/src/node_instance.c`.
   * Reject definitions declaring queued ports (`queue_length > 0`) with `APX_NOT_IMPLEMENTED_ERROR` during parsing or node compilation/building (before node construction proceeds), returning the offending line number and rejecting remote nodes cleanly with `RMF_CMD_NACK_MSG`.

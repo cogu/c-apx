@@ -242,6 +242,15 @@ rmf_version_id_t apx_server_connection_get_rmf_proto_id(apx_server_connection_t 
   return RMF_PROTOCOL_VERSION_ID_NONE;
 }
 
+apx_error_t apx_server_connection_get_last_error(apx_server_connection_t const *self)
+{
+  if (self != NULL)
+  {
+    return self->last_error;
+  }
+  return APX_INVALID_ARGUMENT_ERROR;
+}
+
 
 void apx_server_connection_greeting_header_accepted_notification(apx_server_connection_t *self)
 {
@@ -1539,7 +1548,11 @@ static apx_error_t parse_protocol_header_line(apx_server_connection_t *self, uin
         result = bstr_parse_unsigned_long(next, end, 10, &size);
         if (result > next)
         {
-          if ((size != 16) && (size != 32))
+          if (size == 16u)
+          {
+            return APX_NOT_IMPLEMENTED_ERROR;
+          }
+          if (size != 32u)
           {
             return APX_INVALID_HEADER_ERROR;
           }

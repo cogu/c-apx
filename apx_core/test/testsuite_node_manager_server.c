@@ -41,6 +41,7 @@ static void test_port_signature_uint8_array(CuTest *tc);
 static void test_port_signature_dynamic_uint8_array(CuTest *tc);
 static void test_node_instance_port_count_buffers_v12_vs_v13(CuTest *tc);
 static void test_node_instance_batch_lifecycle(CuTest *tc);
+static void test_queued_port_definition_rejects_node(CuTest *tc);
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE VARIABLES
@@ -64,6 +65,7 @@ CuSuite *testsuite_apx_node_manager_server_mode(void)
   SUITE_ADD_TEST(suite, test_port_signature_dynamic_uint8_array);
   SUITE_ADD_TEST(suite, test_node_instance_port_count_buffers_v12_vs_v13);
   SUITE_ADD_TEST(suite, test_node_instance_batch_lifecycle);
+  SUITE_ADD_TEST(suite, test_queued_port_definition_rejects_node);
 
   return suite;
 }
@@ -407,4 +409,39 @@ static void test_node_instance_batch_lifecycle(CuTest *tc)
   CuAssertIntEquals(tc, APX_INVALID_ARGUMENT_ERROR, apx_node_instance_end_batch(NULL));
 
   apx_node_instance_destroy(&node);
+}
+
+static void test_queued_port_definition_rejects_node(CuTest *tc)
+{
+  char const *apx_text = "APX/1.2\n"
+                         "N\"QueuedServerNode\"\n"
+                         "P\"NormalPort\"C:=0\n"
+                         "R\"QueuedPort\"C:Q[8]\n";
+  apx_size_t const definition_size = (apx_size_t)strlen(apx_text);
+  rmf_file_info_t *info =
+    rmf_file_info_make_fixed("QueuedServerNode.apx", definition_size, APX_DEFINITION_ADDRESS_START);
+  CuAssertPtrNotNull(tc, info);
+  apx_node_manager_t *manager = apx_node_manager_new(APX_SERVER_MODE);
+  CuAssertPtrNotNull(tc, manager);
+  bool open = false;
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_node_manager_init_node_from_file_info(manager, info, &open));
+  CuAssertTrue(tc, open);
+  apx_node_instance_t *node = apx_node_manager_get_last_attached(manager);
+  CuAssertPtrNotNull(tc, node);
+  apx_file_t *file = apx_file_new(info);
+  CuAssertPtrNotNull(tc, file);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_node_instance_remote_file_published_notification(node, file));
+  apx_file_open(file);
+  apx_node_data_t *data = apx_node_instance_get_node_data(node);
+  CuAssertPtrNotNull(tc, data);
+  CuAssertIntEquals(
+    tc, APX_NO_ERROR, apx_node_data_write_definition_data(data, 0u, (uint8_t const *)apx_text, definition_size));
+  CuAssertIntEquals(tc, APX_NOT_IMPLEMENTED_ERROR, apx_node_manager_build_node_from_data(manager, node));
+  CuAssertIntEquals(tc, 4, apx_node_manager_get_error_line(manager));
+  CuAssertUIntEquals(tc, 0u, apx_node_manager_length(manager));
+  CuAssertPtrEquals(tc, NULL, apx_node_manager_find(manager, "QueuedServerNode"));
+  CuAssertTrue(tc, !apx_file_is_open(file));
+  apx_file_delete(file);
+  rmf_file_info_delete(info);
+  apx_node_manager_delete(manager);
 }

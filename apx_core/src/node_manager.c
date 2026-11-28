@@ -846,6 +846,12 @@ static apx_error_t create_ports_on_node_instance(apx_node_manager_t *self, apx_n
       apx_program_t *pack_program;
       apx_size_t data_size = 0u;
       assert(port != NULL);
+      if (apx_port_is_queued(port))
+      {
+        self->last_error_line = port->line_number;
+        result = APX_NOT_IMPLEMENTED_ERROR;
+        break;
+      }
       pack_program = apx_compiler_compile_port(&self->compiler, port, APX_PACK_PROGRAM, &result);
       if (result != APX_NO_ERROR)
       {
@@ -872,6 +878,12 @@ static apx_error_t create_ports_on_node_instance(apx_node_manager_t *self, apx_n
         apx_program_t *unpack_program = NULL;
         apx_size_t data_size = 0u;
         assert(port != NULL);
+        if (apx_port_is_queued(port))
+        {
+          self->last_error_line = port->line_number;
+          result = APX_NOT_IMPLEMENTED_ERROR;
+          break;
+        }
         pack_program = apx_compiler_compile_port(&self->compiler, port, APX_PACK_PROGRAM, &result);
         if (result != APX_NO_ERROR)
         {
@@ -1324,6 +1336,24 @@ static apx_error_t parse_and_compile_definition(apx_node_manager_t *self, apx_no
 
 static apx_error_t finalize_restored_node_instance(apx_node_instance_t *node_instance)
 {
+  apx_size_t const num_provide_ports = apx_node_instance_get_num_provide_ports(node_instance);
+  for (apx_size_t i = 0u; i < num_provide_ports; ++i)
+  {
+    apx_port_instance_t *port = apx_node_instance_get_provide_port(node_instance, i);
+    if ((port != NULL) && (apx_port_instance_queue_length(port) > 0u))
+    {
+      return APX_NOT_IMPLEMENTED_ERROR;
+    }
+  }
+  apx_size_t const num_require_ports = apx_node_instance_get_num_require_ports(node_instance);
+  for (apx_size_t i = 0u; i < num_require_ports; ++i)
+  {
+    apx_port_instance_t *port = apx_node_instance_get_require_port(node_instance, i);
+    if ((port != NULL) && (apx_port_instance_queue_length(port) > 0u))
+    {
+      return APX_NOT_IMPLEMENTED_ERROR;
+    }
+  }
   apx_error_t rc = apx_node_instance_finalize_node_data(node_instance);
   if (rc == APX_NO_ERROR)
   {

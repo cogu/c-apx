@@ -238,3 +238,28 @@ def test_apx_node_check_prints_warnings_and_error_sorted_by_line(apx_node_bin, t
     assert warn4_pos < err5_pos < warn6_pos
 
 
+@pytest.mark.parametrize("port_line", [
+    'P"QueuedOut"C:Q[10]\n',
+    'R"QueuedIn"C:Q[5]\n',
+])
+def test_apx_node_check_queued_port_rejected(apx_node_bin, tmp_path, port_line):
+    """Test --check rejects queued ports Q[n] with APX_NOT_IMPLEMENTED_ERROR and line number."""
+    queued_apx = tmp_path / "queued.apx"
+    queued_apx.write_text(
+        "APX/1.2\n"
+        'N"QueuedNode"\n'
+        'P"NormalPort"S:=0\n'
+        + port_line
+    )
+
+    proc = subprocess.run(
+        [apx_node_bin, "--check", str(queued_apx)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert proc.returncode == 1
+    assert "Parsing" in proc.stdout and "Failed" in proc.stdout
+    assert "Error on line 4: Not implemented" in proc.stderr
+
+

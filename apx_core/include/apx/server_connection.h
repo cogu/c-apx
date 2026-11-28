@@ -78,6 +78,7 @@ apx_size_t apx_server_connection_get_num_header_size(apx_server_connection_t con
 void apx_server_connection_set_rmf_proto_id(apx_server_connection_t *self, rmf_version_id_t version_id);
 rmf_version_id_t apx_server_connection_get_rmf_proto_id(apx_server_connection_t const *self);
 apx_connection_state_t apx_server_connection_get_connection_state(apx_server_connection_t const *self);
+apx_error_t apx_server_connection_get_last_error(apx_server_connection_t const *self);
 void apx_server_connection_set_tag(apx_server_connection_t *self, char const *tag);
 adt_str_t *apx_server_connection_get_tag(
   apx_server_connection_t const *self); // It's the callers responsibility to dispose of the returned string object

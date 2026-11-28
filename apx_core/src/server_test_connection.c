@@ -155,6 +155,15 @@ rmf_version_id_t apx_server_test_connection_get_rmf_proto_id(apx_server_test_con
   return RMF_PROTOCOL_VERSION_ID_NONE;
 }
 
+apx_error_t apx_server_test_connection_get_last_error(apx_server_test_connection_t const *self)
+{
+  if (self != NULL)
+  {
+    return apx_server_connection_get_last_error(&self->base);
+  }
+  return APX_INVALID_ARGUMENT_ERROR;
+}
+
 void apx_server_test_connection_start(apx_server_test_connection_t *self) { apx_server_connection_start(&self->base); }
 
 void apx_server_test_connection_vstart(void *arg)
@@ -365,7 +374,8 @@ apx_error_t apx_server_test_connection_send_custom_greeting_header(
     }
     else
     {
-      return APX_PARSE_ERROR;
+      apx_error_t const last_error = apx_server_connection_get_last_error(&self->base);
+      return (last_error != APX_NO_ERROR) ? last_error : APX_PARSE_ERROR;
     }
   }
   return APX_INVALID_ARGUMENT_ERROR;

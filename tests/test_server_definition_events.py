@@ -396,3 +396,52 @@ def test_incomplete_initial_provide_data_write_sends_nack(definition_server, apx
     assert len(out_closes) == 1
     assert out_writes == []
     assert definition_server.is_running
+
+
+@pytest.mark.parametrize("port_line", [
+    'P"QueuedOut"C:Q[10]\n',
+    'R"QueuedIn"C:Q[5]\n',
+])
+def test_queued_port_definition_rejected_with_nack(definition_server, apx_log_bin, tmp_path, port_line):
+    node_name = "QueuedNode"
+    apx_text = f'APX/1.2\nN"{node_name}"\nP"NormalPort"C:=0\n{port_line}'.encode()
+    path = tmp_path / "queued_reject.apxlog"
+    with client(definition_server) as sock:
+        with capture(definition_server, apx_log_bin, path):
+            payload, response = publish(sock, text=apx_text, name=node_name, compressed=False)
+            assert opcode(response) == 10
+            write(sock, payload)
+            nack = read_msg(sock)
+            assert_nack(nack, 11)
+            assert nack[12:].rstrip(b"\x00") == node_name.encode()
+            # Connection remains healthy for subsequent valid nodes.
+            valid = b'APX/1.2\nN"AfterQueued"\nR"Value"C:=0\n'
+            encoded, response = publish(sock, valid, name="AfterQueued", compressed=False, address=ADDRESS + 0x10000)
+            assert opcode(response) == 10
+            write(sock, encoded, address=ADDRESS + 0x10000)
+            assert b"AfterQueued.in" in read_msg(sock)
+            time.sleep(0.2)
+    records = events(apx_log_bin, path)
+    rejected = [e for e in records if e["event"] == "NODE_DEFINITION_REJECTED"]
+    assert len(rejected) == 1
+    assert rejected[0]["file_name"] == f"{node_name}.apx"
+    assert rejected[0]["failure_stage"] == "compilation"
+    assert rejected[0]["error_code"] == 11
+    assert rejected[0]["response_code"] == 11
+    assert definition_server.is_running
+
+
+@pytest.mark.parametrize("greeting", [
+    b"RMFP/1.1\nMessage-Size: 16\n\n",
+    b"RMFP/1.1\nNumHeader-Format: 16\n\n",
+    b"RMFP/1.0\nNumHeader-Format: 16\n\n",
+])
+def test_numheader16_greeting_rejected(definition_server, greeting):
+    sock = definition_server.connect()
+    try:
+        sock.settimeout(3.0)
+        sock.sendall(encode_numheader32(greeting))
+        assert sock.recv(64) == b""
+    finally:
+        sock.close()
+    assert definition_server.is_running

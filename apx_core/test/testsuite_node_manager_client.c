@@ -49,6 +49,8 @@ static void test_require_port_compilation_failure_first_port(CuTest *tc);
 static void test_require_port_compilation_failure_middle_port(CuTest *tc);
 static void test_require_port_compilation_failure_last_port(CuTest *tc);
 static void test_mixed_ports_require_compilation_failure(CuTest *tc);
+static void test_queued_provide_port_rejected(CuTest *tc);
+static void test_queued_require_port_rejected(CuTest *tc);
 
 
 //////////////////////////////////////////////////////////////////////////////
@@ -82,6 +84,8 @@ CuSuite *testsuite_apx_node_manager_client_mode(void)
   SUITE_ADD_TEST(suite, test_require_port_compilation_failure_middle_port);
   SUITE_ADD_TEST(suite, test_require_port_compilation_failure_last_port);
   SUITE_ADD_TEST(suite, test_mixed_ports_require_compilation_failure);
+  SUITE_ADD_TEST(suite, test_queued_provide_port_rejected);
+  SUITE_ADD_TEST(suite, test_queued_require_port_rejected);
 
   return suite;
 }
@@ -630,6 +634,33 @@ static void test_mixed_ports_require_compilation_failure(CuTest *tc)
   apx_node_manager_t *manager = apx_node_manager_new(APX_CLIENT_MODE);
   CuAssertIntEquals(tc, APX_ELEMENT_TYPE_ERROR, apx_node_manager_build_node(manager, apx_text));
   CuAssertIntEquals(tc, 6, apx_node_manager_get_error_line(manager));
+  CuAssertUIntEquals(tc, 0u, apx_node_manager_length(manager));
+  apx_node_manager_delete(manager);
+}
+
+static void test_queued_provide_port_rejected(CuTest *tc)
+{
+  const char *apx_text = "APX/1.2\n"
+                         "N\"TestNode\"\n"
+                         "P\"GoodPort\"S:=0\n"
+                         "P\"QueuedOut\"C:Q[10]\n";
+  apx_node_manager_t *manager = apx_node_manager_new(APX_CLIENT_MODE);
+  CuAssertIntEquals(tc, APX_NOT_IMPLEMENTED_ERROR, apx_node_manager_build_node(manager, apx_text));
+  CuAssertIntEquals(tc, 4, apx_node_manager_get_error_line(manager));
+  CuAssertUIntEquals(tc, 0u, apx_node_manager_length(manager));
+  apx_node_manager_delete(manager);
+}
+
+static void test_queued_require_port_rejected(CuTest *tc)
+{
+  const char *apx_text = "APX/1.2\n"
+                         "N\"TestNode\"\n"
+                         "P\"GoodProvide\"S:=0\n"
+                         "R\"GoodRequire\"C:=0\n"
+                         "R\"QueuedIn\"C:Q[5]\n";
+  apx_node_manager_t *manager = apx_node_manager_new(APX_CLIENT_MODE);
+  CuAssertIntEquals(tc, APX_NOT_IMPLEMENTED_ERROR, apx_node_manager_build_node(manager, apx_text));
+  CuAssertIntEquals(tc, 5, apx_node_manager_get_error_line(manager));
   CuAssertUIntEquals(tc, 0u, apx_node_manager_length(manager));
   apx_node_manager_delete(manager);
 }
