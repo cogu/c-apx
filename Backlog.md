@@ -493,6 +493,23 @@ Logical-definition capture and structured rejection events are owned by item 16.
   * Update `rmf_encode_publish_signed_file_cmd`, `rmf_decode_publish_signed_file_cmd`, `rmf_encode_publish_signed_compressed_file_cmd`, and `rmf_decode_publish_signed_compressed_file_cmd` in `apx_core/src/remotefile.c` (clients already compute SHA-256 in `create_definition_file_info()`).
   * Update unit and integration tests (`testsuite_remotefile.c`, `test_server_signed_nodes.py`, `test_apx_node_compressed.py`, `test_server_node_cache.py`) to verify pre-transfer signature rejection, cache hits for signed plain/compressed nodes, and key-revocation rejection on cached entries.
 
+## 26. Verify and Harden Multi-Node Client Support End-to-End
+
+* **Status:** Proposed verification and hardening item. In `c-apx` `v0.2.8`, a single client connection could publish and operate multiple APX nodes simultaneously (and future tools such as `apx-log replay` in `v0.8.0` rely on this capability). While `apx_client_t` and `apx_node_manager_t` still expose multi-node APIs (`apx_client_build_node()`), there is currently no `pytest` integration coverage confirming that multi-node clients still work reliably end-to-end with `c-apx` `v0.3.x`.
+* **Audit Single-Node Assumptions (`apx_core`):**
+  * Review `apx_core/src/client.c`, `apx_core/src/client_connection.c`, `apx_core/src/server_connection.c`, `apx_core/src/node_manager.c`, and `apx_core/src/file_manager.c` for any single-node assumptions in RMF file address allocation, definition/data transfer sequencing, `last_attached_node` tracking, and `RMF_CMD_NACK_MSG` error handling.
+  * Verify that rejecting one invalid node on a multi-node connection (e.g. parse error, invalid signature, or checksum mismatch) cleans up only that node without corrupting or wedging sibling valid nodes on the same connection.
+* **Test Harness / Client Coverage:**
+  * Determine whether `app/apx_node` should remain single-node or optionally accept multiple `.apx` files, and add a reusable multi-node client fixture (Python RemoteFile client and/or C test client binary) for integration tests.
+* **End-to-End Integration & Unit Tests (`tests/test_multi_node_client.py` + `apx_core/test/`):**
+  * **Multi-Node Publication:** One client connection publishing 2+ nodes (`NodeA`, `NodeB`, …) with distinct `.apx`/`.out`/`.in` files over TCP and UNIX domain sockets, verifying clean compilation, initial data exchange, and server state.
+  * **Inter-Client Routing:** External peer clients exchanging signals with different nodes hosted on the same multi-node client connection.
+  * **Intra-Client Routing:** Signals routed from `NodeA` (provide port) to `NodeB` (require port) hosted on the *same* client connection through `apx-server`, verifying live updates without deadlocks or dropped `.in` writes.
+  * **RMFP 1.1 Feature Interactions:** Multi-node publication with compressed definitions, ECDSA-signed definitions, and L1/L2 server definition caching (including mixed cache hits/misses and single-node NACK isolation).
+  * **Lifecycle, Teardown & Diagnostics:** Clean disconnect and reconnect of a multi-node client removes and re-establishes all hosted nodes and port connections accurately in `apx-server`, `apx-mon`, and `apx-log`.
+* **Acceptance Criteria:**
+  * All multi-node client C unit tests and `pytest` integration tests pass with zero errors, zero memory leaks, and zero data races under `clang-test`, `clang-asan`, `clang-tsan`, `clang-tidy`, and `pytest -v -n auto`.
+
 ---
 
 # Release v0.6.0 (Planned Phase)
