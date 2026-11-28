@@ -33,6 +33,11 @@ jobs:
             cxx: g++
           - name: MSVC
             os: windows-latest
+            cc: cl
+            cxx: cl
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
 
     steps:
     # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
@@ -41,15 +46,7 @@ jobs:
         submodules: 'recursive'
 
     # Build with CMake
-    - name: configure (Linux)
-      if: runner.os != 'Windows'
-      run: cmake -S . -B build -DUNIT_TEST=ON
-      env:
-        CC: ${{ matrix.cc }}
-        CXX: ${{ matrix.cxx }}
-
-    - name: configure (Windows)
-      if: runner.os == 'Windows'
+    - name: configure
       run: cmake -S . -B build -DUNIT_TEST=ON
 
     - name: build
