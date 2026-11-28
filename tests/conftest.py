@@ -219,7 +219,7 @@ class ApxControl:
         return self.run(name, str(value), connect_path=connect_path, timeout=timeout)
 
 
-def _find_binary(env_var: str, app_name: str) -> str:
+def _find_binary(env_var: str, app_name: str, subdir: str = "app") -> str:
     """Finds an executable binary from environment variable, build directories, or PATH."""
     env_bin = os.environ.get(env_var)
     if env_bin and os.path.isfile(env_bin) and os.access(env_bin, os.X_OK):
@@ -245,7 +245,7 @@ def _find_binary(env_var: str, app_name: str) -> str:
     # If APX_BUILD_DIR is set, prioritize searching in that specific build directory
     build_dir_env = os.environ.get("APX_BUILD_DIR")
     if build_dir_env:
-        base = Path(build_dir_env).resolve() / "app"
+        base = Path(build_dir_env).resolve() / subdir
         for d in dir_names:
             for n in names_to_try:
                 candidate_paths.append(base / d / n)
@@ -258,7 +258,7 @@ def _find_binary(env_var: str, app_name: str) -> str:
     ]
 
     for preset in presets:
-        base = repo_root / "build" / preset / "app" if preset else repo_root / "build" / "app"
+        base = repo_root / "build" / preset / subdir if preset else repo_root / "build" / subdir
         for d in dir_names:
             for n in names_to_try:
                 candidate_paths.append(base / d / n)
@@ -307,6 +307,12 @@ def apx_sign_bin() -> str:
 def apx_mon_bin() -> str:
     """Finds the apx-mon executable from environment or build directories."""
     return _find_binary("APX_MON_BIN", "apx-mon")
+
+
+@pytest.fixture(scope="session")
+def simple_client_bin() -> str:
+    """Finds the simple-client example executable from environment or build directories."""
+    return _find_binary("APX_SIMPLE_CLIENT_BIN", "simple-client", subdir="example")
 
 
 @pytest.fixture(scope="session")

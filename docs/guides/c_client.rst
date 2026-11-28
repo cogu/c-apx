@@ -108,7 +108,7 @@ Compile an APX IDL specification into the client runtime:
        "APX/1.3\n"
        "N\"VehicleNode\"\n"
        "P\"VehicleSpeed\"S:=0\n"
-       "R\"EngineState\"C(0,3):=0\n";
+       "R\"IsVehicleMoving\"b:=0\n";
 
    apx_error_t rc = apx_client_build_node(client, node_def);
    if (rc != APX_NO_ERROR)
@@ -188,94 +188,41 @@ To publish an updated value to a provide-port:
    apx_port_instance_t *port = apx_client_get_port_instance_by_name(client, "VehicleNode", "VehicleSpeed");
    if (port != NULL)
    {
-       dtl_sv_t *speed_val = dtl_sv_new_i32(75);
-       apx_client_write_port_data(client, port, (dtl_dv_t*)speed_val);
+       dtl_sv_t *speed_val = dtl_sv_make_u32(75u);
+       apx_client_write_port_data(client, port, (dtl_dv_t *)speed_val);
        dtl_sv_delete(speed_val);
    }
 
-Complete Example
-----------------
+Complete Example (``simple-client``)
+------------------------------------
 
-Below is a complete, standalone C99 example demonstrating an APX client that publishes vehicle speed and observes engine status:
+A complete, compiler-verified C99 example client is included in the repository at
+``example/simple_client/src/main.c`` and is built automatically with ``Debug`` and ``Release``
+builds (excluded from ``cmake --install``).
 
-.. code-block:: c
+It connects to ``apx-server``, subscribes to ``R"VehicleSpeed"S:=0`` via
+``apx_client_read_port_data()``, and publishes ``P"IsVehicleMoving"b:=0`` via
+``apx_client_write_port_data()`` **only on-change** whenever ``VehicleSpeed > 0`` changes state:
 
-   #include <stdio.h>
-   #include <string.h>
-   #include <unistd.h>
-   #include "apx/client.h"
-   #include "apx/event_listener.h"
-   #include "dtl_sv.h"
+.. literalinclude:: ../../example/simple_client/src/main.c
+   :language: c
 
-   static volatile int m_running = 1;
+Building and Running ``simple-client``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-   static void on_connected(void *arg, apx_client_connection_t *conn)
-   {
-       (void)arg; (void)conn;
-       printf("[CLIENT] Connected to APX server\n");
-   }
+.. code-block:: bash
 
-   static void on_disconnected(void *arg, apx_client_connection_t *conn)
-   {
-       (void)arg; (void)conn;
-       printf("[CLIENT] Disconnected\n");
-       m_running = 0;
-   }
+   # Build (Debug or Release)
+   cmake --preset clang-debug && cmake --build --preset clang-debug
 
-   static void on_require_port_write(void *arg, apx_port_instance_t *port, uint8_t const *data, apx_size_t size)
-   {
-       (void)arg;
-       printf("[CLIENT] Port '%s' received update (%u bytes)\n",
-              apx_port_instance_get_name(port), (unsigned)size);
-   }
+   # Terminal 1: start apx-server
+   ./build/clang-debug/app/apx_server/apx-server example/config/server.json
 
-   int main(void)
-   {
-       apx_client_t *client = apx_client_new();
-       if (client == NULL) return 1;
+   # Terminal 2: start simple-client
+   ./build/clang-debug/example/simple_client/simple-client
 
-       apx_client_event_listener_t listener;
-       memset(&listener, 0, sizeof(listener));
-       listener.connected = on_connected;
-       listener.disconnected = on_disconnected;
-       listener.require_port_write = on_require_port_write;
-       apx_client_register_event_listener(client, &listener);
-
-       const char *node_def =
-           "APX/1.3\n"
-           "N\"DashboardNode\"\n"
-           "P\"VehicleSpeed\"S:=0\n"
-           "R\"EngineState\"C(0,3):=0\n";
-
-       if (apx_client_build_node(client, node_def) != APX_NO_ERROR)
-       {
-           fprintf(stderr, "Failed to parse APX definition\n");
-           apx_client_delete(client);
-           return 1;
-       }
-
-       if (apx_client_connect_unix(client, "/tmp/apx.socket") != APX_NO_ERROR)
-       {
-           fprintf(stderr, "Failed to connect to /tmp/apx.socket\n");
-           apx_client_delete(client);
-           return 1;
-       }
-
-       apx_port_instance_t *speed_port =
-           apx_client_get_port_instance_by_name(client, "DashboardNode", "VehicleSpeed");
-
-       int speed = 0;
-       while (m_running && speed <= 100)
-       {
-           sleep(1);
-           speed += 10;
-           dtl_sv_t *val = dtl_sv_new_i32(speed);
-           apx_client_write_port_data(client, speed_port, (dtl_dv_t*)val);
-           dtl_sv_delete(val);
-           printf("[CLIENT] Published VehicleSpeed = %d\n", speed);
-       }
-
-       apx_client_disconnect(client);
-       apx_client_delete(client);
-       return 0;
-   }
+   # Terminal 3: start a VehicleSpeed publisher and drive signal changes
+   ./build/clang-debug/app/apx_node/apx-node example/nodes/unsigned_sender.apx
+   ./build/clang-debug/app/apx_control/apx-control VehicleSpeed 50   # IsVehicleMoving -> true
+   ./build/clang-debug/app/apx_control/apx-control VehicleSpeed 80   # unchanged, no transmit
+   ./build/clang-debug/app/apx_control/apx-control VehicleSpeed 0    # IsVehicleMoving -> false
