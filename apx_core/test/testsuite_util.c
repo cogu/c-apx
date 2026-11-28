@@ -63,6 +63,7 @@ static void test_apx_strerror(CuTest *tc)
   CuAssertStrEquals(tc, "Compression error", apx_strerror(APX_COMPRESSION_ERROR));
   CuAssertStrEquals(tc, "Decompression error", apx_strerror(APX_DECOMPRESSION_ERROR));
   CuAssertStrEquals(tc, "Checksum error", apx_strerror(APX_CHECKSUM_ERROR));
+  CuAssertStrEquals(tc, "File not complete", apx_strerror(APX_FILE_NOT_COMPLETE_ERROR));
   CuAssertStrEquals(tc, "Unknown error", apx_strerror(9999));
 }
 

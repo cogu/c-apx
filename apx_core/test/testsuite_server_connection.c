@@ -52,8 +52,11 @@ static void test_accept_header_is_sent_when_new_greeting_format_is_seen(CuTest *
 static void test_msg_size_hint_returned_for_partial_message(CuTest *tc);
 static void test_port_count_files_published_for_apx13_node(CuTest *tc);
 static void test_server_files_wait_when_provide_file_published_after_definition(CuTest *tc);
-static void test_server_files_wait_for_complete_initial_provide_data(CuTest *tc);
+static void test_incomplete_initial_provide_data_sends_nack(CuTest *tc);
+static void test_incomplete_initial_definition_write_sends_nack(CuTest *tc);
 static void test_mid_definition_provide_file_not_opened_before_definition_parsed(CuTest *tc);
+static void assert_nack_packet(
+  CuTest *tc, adt_bytearray_t const *packet, apx_error_t expected_error, char const *expected_name);
 
 
 //////////////////////////////////////////////////////////////////////////////
@@ -89,7 +92,8 @@ CuSuite *testsuite_apx_server_connection(void)
   SUITE_ADD_TEST(suite, test_msg_size_hint_returned_for_partial_message);
   SUITE_ADD_TEST(suite, test_port_count_files_published_for_apx13_node);
   SUITE_ADD_TEST(suite, test_server_files_wait_when_provide_file_published_after_definition);
-  SUITE_ADD_TEST(suite, test_server_files_wait_for_complete_initial_provide_data);
+  SUITE_ADD_TEST(suite, test_incomplete_initial_provide_data_sends_nack);
+  SUITE_ADD_TEST(suite, test_incomplete_initial_definition_write_sends_nack);
   SUITE_ADD_TEST(suite, test_mid_definition_provide_file_not_opened_before_definition_parsed);
 
   return suite;
@@ -1091,7 +1095,28 @@ static void test_server_files_wait_when_provide_file_published_after_definition(
   apx_server_test_connection_delete(connection);
 }
 
-static void test_server_files_wait_for_complete_initial_provide_data(CuTest *tc)
+static void assert_nack_packet(
+  CuTest *tc, adt_bytearray_t const *packet, apx_error_t expected_error, char const *expected_name)
+{
+  CuAssertPtrNotNull(tc, packet);
+  uint8_t const *data = adt_bytearray_const_data(packet);
+  uint32_t const packet_len = adt_bytearray_length(packet);
+  uint32_t msg_size = 0u;
+  uint8_t const *payload = numheader_decode32(data, data + packet_len, &msg_size);
+  CuAssertPtrNotNull(tc, payload);
+  CuAssertUIntEquals(tc, (uint32_t)(data + packet_len - payload), msg_size);
+  CuAssertTrue(tc, msg_size >= RMF_HIGH_ADDR_SIZE + RMF_CMD_NACK_SIZE + 1u);
+  CuAssertUIntEquals(tc, 0xBFFFFC00u, unpackBE(payload, UINT32_SIZE));
+  uint8_t const *cmd = payload + RMF_HIGH_ADDR_SIZE;
+  CuAssertUIntEquals(tc, RMF_CMD_NACK_MSG, unpackLE(cmd, UINT32_SIZE));
+  CuAssertUIntEquals(tc, (uint32_t)expected_error, unpackLE(cmd + RMF_CMD_TYPE_SIZE, UINT32_SIZE));
+  if (expected_name != NULL)
+  {
+    CuAssertStrEquals(tc, expected_name, (char const *)(cmd + RMF_CMD_NACK_SIZE));
+  }
+}
+
+static void test_incomplete_initial_provide_data_sends_nack(CuTest *tc)
 {
   char const *apx_text = "APX/1.2\n"
                          "N\"TestNode1\"\n"
@@ -1101,62 +1126,103 @@ static void test_server_files_wait_for_complete_initial_provide_data(CuTest *tc)
   apx_size_t const definition_size = (apx_size_t)strlen(apx_text);
   int const open_request_size = 13;
   uint8_t const provide_port_data[2] = {1u, 2u};
-  apx_server_test_connection_t *connection = create_greeted_test_connection(tc);
 
-  CuAssertIntEquals(tc, APX_NO_ERROR,
-    apx_server_test_connection_publish_remote_file(
-      connection, APX_PORT_DATA_ADDRESS_START, "TestNode1.out", sizeof(provide_port_data)));
-  CuAssertIntEquals(tc, APX_NO_ERROR,
-    apx_server_test_connection_publish_remote_file(
-      connection, APX_DEFINITION_ADDRESS_START, "TestNode1.apx", definition_size));
-  apx_server_test_connection_run(connection);
-  CuAssertIntEquals(tc, 1u, apx_server_test_connection_log_length(connection));
-  CuAssertIntEquals(
-    tc, open_request_size, adt_bytearray_length(apx_server_test_connection_get_log_packet(connection, 0)));
-  apx_server_test_connection_clear_log(connection);
+  for (int mode = 0; mode < 2; ++mode)
+  {
+    apx_server_test_connection_t *connection = create_greeted_test_connection(tc);
 
-  CuAssertIntEquals(tc, APX_NO_ERROR,
-    apx_server_test_connection_write_remote_data(
-      connection, APX_DEFINITION_ADDRESS_START, (uint8_t const *)apx_text, definition_size));
-  apx_server_test_connection_run(connection);
-  CuAssertIntEquals(tc, 1u, apx_server_test_connection_log_length(connection));
-  CuAssertIntEquals(
-    tc, open_request_size, adt_bytearray_length(apx_server_test_connection_get_log_packet(connection, 0)));
-  apx_server_test_connection_clear_log(connection);
+    CuAssertIntEquals(tc, APX_NO_ERROR,
+      apx_server_test_connection_publish_remote_file(
+        connection, APX_PORT_DATA_ADDRESS_START, "TestNode1.out", sizeof(provide_port_data)));
+    CuAssertIntEquals(tc, APX_NO_ERROR,
+      apx_server_test_connection_publish_remote_file(
+        connection, APX_DEFINITION_ADDRESS_START, "TestNode1.apx", definition_size));
+    apx_server_test_connection_run(connection);
+    CuAssertIntEquals(tc, 1u, apx_server_test_connection_log_length(connection));
+    CuAssertIntEquals(
+      tc, open_request_size, adt_bytearray_length(apx_server_test_connection_get_log_packet(connection, 0)));
+    apx_server_test_connection_clear_log(connection);
 
-  apx_node_manager_t *node_manager = apx_server_test_connection_get_node_manager(connection);
-  apx_node_instance_t *node_instance = apx_node_manager_find(node_manager, "TestNode1");
-  CuAssertPtrNotNull(tc, node_instance);
-  CuAssertIntEquals(
-    tc, APX_DATA_STATE_WAITING_FOR_FILE_DATA, apx_node_instance_get_provide_port_data_state(node_instance));
-  CuAssertTrue(tc, !node_instance->server_files_published);
+    CuAssertIntEquals(tc, APX_NO_ERROR,
+      apx_server_test_connection_write_remote_data(
+        connection, APX_DEFINITION_ADDRESS_START, (uint8_t const *)apx_text, definition_size));
+    apx_server_test_connection_run(connection);
+    CuAssertIntEquals(tc, 1u, apx_server_test_connection_log_length(connection));
+    CuAssertIntEquals(
+      tc, open_request_size, adt_bytearray_length(apx_server_test_connection_get_log_packet(connection, 0)));
+    apx_server_test_connection_clear_log(connection);
 
-  CuAssertIntEquals(tc, APX_NO_ERROR,
-    apx_server_test_connection_write_remote_data(connection, APX_PORT_DATA_ADDRESS_START, &provide_port_data[0], 1u));
-  apx_server_test_connection_run(connection);
-  CuAssertIntEquals(
-    tc, APX_DATA_STATE_WAITING_FOR_FILE_DATA, apx_node_instance_get_provide_port_data_state(node_instance));
-  CuAssertTrue(tc, !node_instance->server_files_published);
-  CuAssertIntEquals(tc, 0u, apx_server_test_connection_log_length(connection));
+    apx_node_manager_t *node_manager = apx_server_test_connection_get_node_manager(connection);
+    apx_node_instance_t *node_instance = apx_node_manager_find(node_manager, "TestNode1");
+    CuAssertPtrNotNull(tc, node_instance);
+    CuAssertIntEquals(
+      tc, APX_DATA_STATE_WAITING_FOR_FILE_DATA, apx_node_instance_get_provide_port_data_state(node_instance));
+    CuAssertTrue(tc, !node_instance->server_files_published);
 
-  CuAssertIntEquals(tc, APX_NO_ERROR,
-    apx_server_test_connection_write_remote_data(
-      connection, APX_PORT_DATA_ADDRESS_START + 1u, &provide_port_data[1], 1u));
-  apx_server_test_connection_run(connection);
-  CuAssertIntEquals(
-    tc, APX_DATA_STATE_WAITING_FOR_FILE_DATA, apx_node_instance_get_provide_port_data_state(node_instance));
-  CuAssertTrue(tc, !node_instance->server_files_published);
-  CuAssertIntEquals(tc, 0u, apx_server_test_connection_log_length(connection));
+    // mode 0: short write at offset 0; mode 1: partial write at non-zero offset
+    uint32_t const write_addr = (mode == 0) ? APX_PORT_DATA_ADDRESS_START : (APX_PORT_DATA_ADDRESS_START + 1u);
+    uint8_t const *write_ptr = (mode == 0) ? &provide_port_data[0] : &provide_port_data[1];
+    CuAssertIntEquals(
+      tc, APX_NO_ERROR, apx_server_test_connection_write_remote_data(connection, write_addr, write_ptr, 1u));
+    apx_server_test_connection_run(connection);
+    CuAssertIntEquals(tc, APX_DATA_STATE_DISCONNECTED, apx_node_instance_get_provide_port_data_state(node_instance));
+    CuAssertTrue(tc, !node_instance->server_files_published);
+    CuAssertIntEquals(tc, 1u, apx_server_test_connection_log_length(connection));
+    assert_nack_packet(
+      tc, apx_server_test_connection_get_log_packet(connection, 0), APX_FILE_NOT_COMPLETE_ERROR, "TestNode1");
+    apx_server_test_connection_clear_log(connection);
 
-  CuAssertIntEquals(tc, APX_NO_ERROR,
-    apx_server_test_connection_write_remote_data(
-      connection, APX_PORT_DATA_ADDRESS_START, provide_port_data, sizeof(provide_port_data)));
-  apx_server_test_connection_run(connection);
-  CuAssertIntEquals(tc, APX_DATA_STATE_SYNCHRONIZED, apx_node_instance_get_provide_port_data_state(node_instance));
-  CuAssertTrue(tc, node_instance->server_files_published);
-  CuAssertIntEquals(tc, 1u, apx_server_test_connection_log_length(connection));
+    // Subsequent writes to the closed provide-data file are ignored
+    CuAssertIntEquals(tc, APX_NO_ERROR,
+      apx_server_test_connection_write_remote_data(
+        connection, APX_PORT_DATA_ADDRESS_START, provide_port_data, sizeof(provide_port_data)));
+    apx_server_test_connection_run(connection);
+    CuAssertIntEquals(tc, APX_DATA_STATE_DISCONNECTED, apx_node_instance_get_provide_port_data_state(node_instance));
+    CuAssertTrue(tc, !node_instance->server_files_published);
+    CuAssertIntEquals(tc, 0u, apx_server_test_connection_log_length(connection));
 
-  apx_server_test_connection_delete(connection);
+    apx_server_test_connection_delete(connection);
+  }
+}
+
+static void test_incomplete_initial_definition_write_sends_nack(CuTest *tc)
+{
+  char const *apx_text = "APX/1.2\n"
+                         "N\"TestNode1\"\n"
+                         "P\"Out1\"C:=1\n"
+                         "R\"In1\"C:=0\n";
+  apx_size_t const definition_size = (apx_size_t)strlen(apx_text);
+  int const open_request_size = 13;
+
+  for (int mode = 0; mode < 2; ++mode)
+  {
+    apx_server_test_connection_t *connection = create_greeted_test_connection(tc);
+
+    CuAssertIntEquals(tc, APX_NO_ERROR,
+      apx_server_test_connection_publish_remote_file(
+        connection, APX_DEFINITION_ADDRESS_START, "TestNode1.apx", definition_size));
+    apx_server_test_connection_run(connection);
+    CuAssertIntEquals(tc, 1u, apx_server_test_connection_log_length(connection));
+    CuAssertIntEquals(
+      tc, open_request_size, adt_bytearray_length(apx_server_test_connection_get_log_packet(connection, 0)));
+    apx_server_test_connection_clear_log(connection);
+
+    // mode 0: short write at offset 0; mode 1: write at non-zero offset
+    uint32_t const write_addr = (mode == 0) ? APX_DEFINITION_ADDRESS_START : (APX_DEFINITION_ADDRESS_START + 1u);
+    uint8_t const *write_ptr = (mode == 0) ? (uint8_t const *)apx_text : (uint8_t const *)(apx_text + 1);
+    apx_size_t const write_len = (mode == 0) ? 10u : (definition_size - 1u);
+    CuAssertIntEquals(
+      tc, APX_NO_ERROR, apx_server_test_connection_write_remote_data(connection, write_addr, write_ptr, write_len));
+    apx_server_test_connection_run(connection);
+
+    CuAssertIntEquals(tc, 1u, apx_server_test_connection_log_length(connection));
+    assert_nack_packet(
+      tc, apx_server_test_connection_get_log_packet(connection, 0), APX_FILE_NOT_COMPLETE_ERROR, "TestNode1");
+    apx_node_manager_t *node_manager = apx_server_test_connection_get_node_manager(connection);
+    CuAssertPtrEquals(tc, NULL, apx_node_manager_find(node_manager, "TestNode1"));
+
+    apx_server_test_connection_delete(connection);
+  }
 }
 
 static void test_mid_definition_provide_file_not_opened_before_definition_parsed(CuTest *tc)

@@ -108,6 +108,7 @@ typedef int32_t apx_error_t;
 #define APX_COMPRESSION_ERROR 84
 #define APX_DECOMPRESSION_ERROR 85
 #define APX_CHECKSUM_ERROR 86
+#define APX_FILE_NOT_COMPLETE_ERROR 87
 
 //////////////////////////////////////////////////////////////////////////////
 // GLOBAL FUNCTION PROTOTYPES

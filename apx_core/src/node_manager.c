@@ -605,7 +605,7 @@ apx_error_t apx_node_manager_on_definition_data_written(
     apx_node_data_t *node_data = apx_node_instance_get_node_data(node_instance);
     if (node_data == NULL)
     {
-      retval = APX_NULL_PTR_ERROR;
+      return APX_NULL_PTR_ERROR;
     }
     if ((offset == 0u) && (size == apx_node_data_definition_data_size(node_data)))
     {
@@ -614,6 +614,20 @@ apx_error_t apx_node_manager_on_definition_data_written(
       {
         retval = APX_NO_ERROR;
       }
+    }
+    else
+    {
+      if (self->mode == APX_SERVER_MODE)
+      {
+        apx_file_t *def_file = apx_node_instance_get_definition_file(node_instance);
+        if (def_file != NULL)
+        {
+          apx_node_manager_reject_definition(
+            self, def_file, APX_DEFINITION_STAGE_TRANSFER, APX_FILE_NOT_COMPLETE_ERROR, APX_FILE_NOT_COMPLETE_ERROR);
+          return APX_NO_ERROR;
+        }
+      }
+      retval = APX_FILE_NOT_COMPLETE_ERROR;
     }
     return retval;
   }

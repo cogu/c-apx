@@ -332,3 +332,67 @@ def test_aggregate_budget_released(definition_server, release):
             assert time.monotonic() < deadline, "Disconnected transfer retained its memory reservation"
             time.sleep(0.05)
             attempt += 1
+
+
+@pytest.mark.parametrize("kind", ["short", "nonzero_offset"])
+def test_incomplete_initial_definition_write_sends_nack(definition_server, apx_log_bin, tmp_path, kind):
+    path = tmp_path / f"incomplete_def_{kind}.apxlog"
+    with client(definition_server) as sock:
+        with capture(definition_server, apx_log_bin, path):
+            payload, response = publish(sock, compressed=False)
+            assert opcode(response) == 10
+            if kind == "short":
+                write(sock, payload[:10], offset=0, more=False)
+            else:
+                write(sock, payload[1:], offset=1, more=False)
+            nack = read_msg(sock)
+            assert_nack(nack, 87)
+            assert nack[12:].rstrip(b"\x00") == NAME.encode()
+            time.sleep(0.2)
+    records = events(apx_log_bin, path)
+    rejected = [e for e in records if e["event"] == "NODE_DEFINITION_REJECTED"]
+    assert len(rejected) == 1
+    assert rejected[0]["failure_stage"] == "transfer"
+    assert rejected[0]["error_code"] == 87
+    assert definition_server.is_running
+
+
+@pytest.mark.parametrize("kind", ["short", "nonzero_offset"])
+def test_incomplete_initial_provide_data_write_sends_nack(definition_server, apx_log_bin, tmp_path, kind):
+    node_name = f"IncompleteOut_{kind}"
+    apx_text = f'APX/1.2\nN"{node_name}"\nP"Out1"C:=1\nP"Out2"C:=2\nR"In1"C:=0\n'.encode()
+    out_address = 0x00000000
+    path = tmp_path / f"incomplete_out_{kind}.apxlog"
+    with client(definition_server) as sock:
+        with capture(definition_server, apx_log_bin, path):
+            # Publish .out file (2 bytes) first, then .apx definition
+            out_cmd = struct.pack("<IIIHH", 3, out_address, 2, 0, 0) + (b"\x00" * 32) + f"{node_name}.out\0".encode()
+            sock.sendall(encode_numheader32(struct.pack(">I", 0xBFFFFC00) + out_cmd))
+
+            payload, response = publish(sock, text=apx_text, name=node_name, compressed=False)
+            assert opcode(response) == 10
+            write(sock, payload, offset=0, more=False)
+
+            # Server opens the .out file after compiling the definition
+            open_out = read_msg(sock)
+            assert opcode(open_out) == 10
+
+            # Send an incomplete initial .out write
+            if kind == "short":
+                write(sock, b"\x01", address=out_address, offset=0, more=False)
+            else:
+                write(sock, b"\x02", address=out_address, offset=1, more=False)
+
+            nack = read_msg(sock)
+            assert_nack(nack, 87)
+            assert nack[12:].rstrip(b"\x00") == node_name.encode()
+            time.sleep(0.2)
+    records = events(apx_log_bin, path)
+    out_pubs = [e for e in records if e["event"] == "FILE_PUBLISH" and e.get("file_name") == f"{node_name}.out"]
+    assert len(out_pubs) == 1
+    out_file_id = out_pubs[0]["object_id"]
+    out_closes = [e for e in records if e["event"] == "FILE_CLOSE" and e.get("object_id") == out_file_id]
+    out_writes = [e for e in records if e["event"] == "FILE_WRITE" and e.get("object_id") == out_file_id]
+    assert len(out_closes) == 1
+    assert out_writes == []
+    assert definition_server.is_running

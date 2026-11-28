@@ -70,7 +70,7 @@ static apx_error_t process_remote_write_definition_data(
 static apx_error_t process_remote_write_require_port_data(
   apx_node_instance_t *self, uint32_t offset, const uint8_t *data, apx_size_t size);
 static apx_error_t process_remote_write_provide_port_data(
-  apx_node_instance_t *self, uint32_t offset, const uint8_t *data, apx_size_t size);
+  apx_node_instance_t *self, apx_file_t *file, uint32_t offset, const uint8_t *data, apx_size_t size);
 static apx_error_t process_remote_write_provide_port_count_data(
   apx_node_instance_t *self, uint32_t offset, const uint8_t *data, apx_size_t size);
 static apx_error_t process_remote_write_require_port_count_data(
@@ -1798,7 +1798,7 @@ static apx_error_t file_write_notify(
   case APX_PROVIDE_PORT_DATA_FILE_TYPE:
     if (self->mode == APX_SERVER_MODE)
     {
-      retval = process_remote_write_provide_port_data(self, offset, data, size);
+      retval = process_remote_write_provide_port_data(self, file, offset, data, size);
     }
     else
     {
@@ -1869,7 +1869,7 @@ static apx_error_t process_remote_write_require_port_count_data(
 }
 
 static apx_error_t process_remote_write_provide_port_data(
-  apx_node_instance_t *self, uint32_t offset, const uint8_t *data, apx_size_t size)
+  apx_node_instance_t *self, apx_file_t *file, uint32_t offset, const uint8_t *data, apx_size_t size)
 {
   apx_error_t retval = APX_NO_ERROR;
   apx_node_data_t *node_data = apx_node_instance_get_node_data(self);
@@ -1882,34 +1882,61 @@ static apx_error_t process_remote_write_provide_port_data(
     break;
   case APX_DATA_STATE_WAITING_FOR_FILE_DATA:
     retval = apx_node_data_write_provide_port_data(node_data, offset, data, size);
-    if ((retval == APX_NO_ERROR) && (offset == 0u) && (size == apx_node_data_provide_port_data_size(node_data)))
+    if (retval == APX_NO_ERROR)
     {
-      if (self->server != NULL)
+      if ((offset == 0u) && (size == apx_node_data_provide_port_data_size(node_data)))
       {
-        if (apx_node_instance_has_require_port_data(self) && !self->require_ports_connected)
+        if (self->server != NULL)
         {
-          retval = connect_require_ports_to_server(self);
+          if (apx_node_instance_has_require_port_data(self) && !self->require_ports_connected)
+          {
+            retval = connect_require_ports_to_server(self);
+            if (retval == APX_NO_ERROR)
+            {
+              self->require_ports_connected = true;
+            }
+          }
           if (retval == APX_NO_ERROR)
           {
-            self->require_ports_connected = true;
+            retval = connect_provide_ports_to_server(self);
           }
+        }
+        else
+        {
+          apx_node_instance_set_provide_port_data_state(self, APX_DATA_STATE_SYNCHRONIZED);
         }
         if (retval == APX_NO_ERROR)
         {
-          retval = connect_provide_ports_to_server(self);
+          apx_file_manager_t *file_manager = apx_node_instance_get_file_manager(self);
+          if (file_manager != NULL)
+          {
+            retval = publish_server_files(self, file_manager);
+          }
         }
       }
       else
       {
-        apx_node_instance_set_provide_port_data_state(self, APX_DATA_STATE_SYNCHRONIZED);
-      }
-      if (retval == APX_NO_ERROR)
-      {
+        if (file != NULL)
+        {
+          apx_file_close(file);
+          apx_file_set_notification_handler(file, NULL);
+        }
+        apx_node_instance_set_provide_port_data_state(self, APX_DATA_STATE_DISCONNECTED);
+        char const *node_name = apx_node_instance_get_name(self);
+        if (self->server != NULL)
+        {
+          uint32_t const connection_id = apx_node_instance_get_connection_id(self);
+          apx_server_log(self->server, APX_LOG_LEVEL_WARNING,
+            "[%u] Incomplete initial provide port data write for node '%s' (offset=%u, size=%u, expected=%u)",
+            connection_id, (node_name != NULL) ? node_name : "<unknown>", (unsigned int)offset, (unsigned int)size,
+            (unsigned int)apx_node_data_provide_port_data_size(node_data));
+        }
         apx_file_manager_t *file_manager = apx_node_instance_get_file_manager(self);
         if (file_manager != NULL)
         {
-          retval = publish_server_files(self, file_manager);
+          (void)apx_file_manager_send_error_code(file_manager, APX_FILE_NOT_COMPLETE_ERROR, node_name);
         }
+        retval = APX_FILE_NOT_COMPLETE_ERROR;
       }
     }
     break;

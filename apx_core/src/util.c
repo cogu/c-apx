@@ -270,6 +270,8 @@ const char *apx_strerror(apx_error_t error_code)
     return "Decompression error";
   case APX_CHECKSUM_ERROR:
     return "Checksum error";
+  case APX_FILE_NOT_COMPLETE_ERROR:
+    return "File not complete";
   default:
     return "Unknown error";
   }

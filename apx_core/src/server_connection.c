@@ -842,6 +842,11 @@ static apx_error_t remote_file_write_notification(
       }
       return rc;
     }
+    if ((apx_file_get_apx_file_type(file) == APX_PROVIDE_PORT_DATA_FILE_TYPE) && (rc == APX_FILE_NOT_COMPLETE_ERROR))
+    {
+      emit_file_closed_event(self, file);
+      return APX_NO_ERROR;
+    }
     adt_ary_t args;
     adt_ary_t callbacks;
     int32_t length = 0;

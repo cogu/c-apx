@@ -448,9 +448,9 @@ Logical-definition capture and structured rejection events are owned by item 16.
 * Verify that unsupported or malformed input produces an explicit parsing error without assertion failures, infinite loops, or loss of server availability, and that incomplete input is buffered safely.
 * Add regression coverage and document the supported encoding and any field-specific restrictions.
 
-## 23. Send `APX_FILE_NOT_COMPLETE_ERROR` NACK on Incomplete Initial `.apx` and `.out` Writes
+## 23. Send `APX_FILE_NOT_COMPLETE_ERROR` NACK on Incomplete Initial `.apx` and `.out` Writes (Completed)
 
-* **Status:** Proposed error-handling improvement; currently an incomplete initial write of `.apx` or `.out` does not NACK the misbehaving client and can leave the connection stalled waiting indefinitely.
+* **Status:** Completed. Introduced `APX_FILE_NOT_COMPLETE_ERROR` (`87`) with `apx_strerror()` support (and documented it in `../apx/specifications/protocols/remotefile1_1.md`); incomplete initial `.apx` writes now reject via `apx_node_manager_reject_definition()` (emitting `NODE_DEFINITION_REJECTED`, transmitting `RMF_CMD_NACK_MSG`, and cleaning up the pending node), and incomplete initial `.out` writes close the file, emit `FILE_CLOSE` to `apx-log`/monitor listeners, transition provide-port state to `APX_DATA_STATE_DISCONNECTED`, log a warning, and transmit `RMF_CMD_NACK_MSG` without stalling or dropping the connection before NACK delivery. Covered by C unit tests (`testsuite_util.c`, `testsuite_server_connection.c`) and Python integration tests (`tests/test_server_definition_events.py`).
 * **Introduce `APX_FILE_NOT_COMPLETE_ERROR` (`87`)**:
   * Distinguish high-level initial-file-completeness violations from the lower-level `APX_DATA_NOT_COMPLETE_ERROR` (`59`) already used for RMF transfer / diagnostic file completeness checks (`apx_core/src/file_manager.c`, `apx_core/src/node_instance.c`, `app/apx_mon/src/apx_diag_client_file.c`).
   * `apx_core/include/apx/error.h`: Define `#define APX_FILE_NOT_COMPLETE_ERROR 87` (following `APX_CHECKSUM_ERROR 86`).
