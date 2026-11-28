@@ -57,6 +57,7 @@ static void test_multiple_providers_policy_first_apx13(CuTest *tc);
 static void test_multiple_providers_policy_last_apx13(CuTest *tc);
 static void test_server_max_concurrent_connections(CuTest *tc);
 static void test_server_handshake_timeout_evicts_unaccepted_connections(CuTest *tc);
+static void test_server_multi_node_intra_client_routing_and_nack_isolation(CuTest *tc);
 static void test_definition_memory_budget(CuTest *tc);
 
 //////////////////////////////////////////////////////////////////////////////
@@ -126,6 +127,7 @@ CuSuite *testsuite_apx_server(void)
   SUITE_ADD_TEST(suite, test_multiple_providers_policy_last_apx13);
   SUITE_ADD_TEST(suite, test_server_max_concurrent_connections);
   SUITE_ADD_TEST(suite, test_server_handshake_timeout_evicts_unaccepted_connections);
+  SUITE_ADD_TEST(suite, test_server_multi_node_intra_client_routing_and_nack_isolation);
   SUITE_ADD_TEST(suite, test_definition_memory_budget);
 
   return suite;
@@ -1877,5 +1879,150 @@ static void test_server_handshake_timeout_evicts_unaccepted_connections(CuTest *
   apx_server_detach_connection(server, (apx_server_connection_t *)replacement);
   apx_server_run(server);
   apx_server_unregister_event_listener(server, handle);
+  apx_server_delete(server);
+}
+
+static void test_server_multi_node_intra_client_routing_and_nack_isolation(CuTest *tc)
+{
+  apx_server_t *server = apx_server_new();
+  CuAssertPtrNotNull(tc, server);
+
+  apx_server_test_connection_t *conn = apx_server_test_connection_new();
+  CuAssertPtrNotNull(tc, conn);
+  apx_server_accept_connection(server, (apx_server_connection_t *)conn);
+  CuAssertUIntEquals(tc, APX_NO_ERROR, apx_server_test_connection_send_greeting_header(conn));
+  apx_server_test_connection_run(conn);
+  apx_server_test_connection_clear_log(conn);
+
+  /* Publish Provider13 and Requester13 on the SAME client connection */
+  uint32_t const prov_out_addr = APX_PORT_DATA_ADDRESS_START;
+  uint32_t const prov_apx_addr = APX_DEFINITION_ADDRESS_START;
+  uint32_t const req_apx_addr = APX_DEFINITION_ADDRESS_START + APX_DEFINITION_ADDRESS_ALIGNMENT;
+  uint32_t const bad_apx_addr = APX_DEFINITION_ADDRESS_START + (2u * APX_DEFINITION_ADDRESS_ALIGNMENT);
+  uint32_t const dup_apx_addr = APX_DEFINITION_ADDRESS_START + (3u * APX_DEFINITION_ADDRESS_ALIGNMENT);
+
+  apx_size_t const prov_def_size = (apx_size_t)strlen(m_provider13_definition);
+  apx_size_t const req_def_size = (apx_size_t)strlen(m_requester13_definition);
+  uint8_t const init_val[UINT16_SIZE] = {0x34u, 0x12u};
+
+  CuAssertIntEquals(tc, APX_NO_ERROR,
+    apx_server_test_connection_publish_remote_file(conn, prov_out_addr, "Provider13.out", UINT16_SIZE));
+  CuAssertIntEquals(tc, APX_NO_ERROR,
+    apx_server_test_connection_publish_remote_file(conn, prov_apx_addr, "Provider13.apx", prov_def_size));
+  CuAssertIntEquals(tc, APX_NO_ERROR,
+    apx_server_test_connection_publish_remote_file(conn, req_apx_addr, "Requester13.apx", req_def_size));
+  apx_server_test_connection_run(conn);
+  apx_server_test_connection_clear_log(conn);
+
+  CuAssertIntEquals(tc, APX_NO_ERROR,
+    apx_server_test_connection_write_remote_data(
+      conn, prov_apx_addr, (uint8_t const *)m_provider13_definition, prov_def_size));
+  CuAssertIntEquals(tc, APX_NO_ERROR,
+    apx_server_test_connection_write_remote_data(
+      conn, req_apx_addr, (uint8_t const *)m_requester13_definition, req_def_size));
+  apx_server_test_connection_run(conn);
+  apx_server_test_connection_clear_log(conn);
+
+  CuAssertIntEquals(
+    tc, APX_NO_ERROR, apx_server_test_connection_write_remote_data(conn, prov_out_addr, init_val, UINT16_SIZE));
+  apx_server_test_connection_run(conn);
+
+  apx_node_manager_t *nm = apx_server_test_connection_get_node_manager(conn);
+  CuAssertPtrNotNull(tc, nm);
+  apx_node_instance_t *prov_ni = apx_node_manager_find(nm, "Provider13");
+  apx_node_instance_t *req_ni = apx_node_manager_find(nm, "Requester13");
+  CuAssertPtrNotNull(tc, prov_ni);
+  CuAssertPtrNotNull(tc, req_ni);
+
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_server_test_connection_request_open_local_file(conn, "Provider13.cout"));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_server_test_connection_request_open_local_file(conn, "Requester13.cin"));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_server_test_connection_request_open_local_file(conn, "Requester13.in"));
+  apx_server_test_connection_run(conn);
+  apx_server_run(server);
+
+  apx_node_data_t *prov_data = apx_node_instance_get_node_data(prov_ni);
+  apx_node_data_t *req_data = apx_node_instance_get_node_data(req_ni);
+  CuAssertUIntEquals(tc, 1u, apx_node_data_get_provide_port_connection_count(prov_data, 0));
+  CuAssertUIntEquals(tc, 1u, apx_node_data_get_require_port_connection_count(req_data, 0));
+  uint8_t *snapshot = apx_node_data_take_require_port_data_snapshot(req_data);
+  CuAssertPtrNotNull(tc, snapshot);
+  CuAssertUIntEquals(tc, 0x34u, snapshot[0]);
+  CuAssertUIntEquals(tc, 0x12u, snapshot[1]);
+  free(snapshot);
+
+  /* Live intra-client update: Provider13 -> Requester13 on the same connection */
+  uint8_t const live_val1[UINT16_SIZE] = {0x78u, 0x56u};
+  CuAssertIntEquals(
+    tc, APX_NO_ERROR, apx_server_test_connection_write_remote_data(conn, prov_out_addr, live_val1, UINT16_SIZE));
+  apx_server_test_connection_run(conn);
+  snapshot = apx_node_data_take_require_port_data_snapshot(req_data);
+  CuAssertPtrNotNull(tc, snapshot);
+  CuAssertUIntEquals(tc, 0x78u, snapshot[0]);
+  CuAssertUIntEquals(tc, 0x56u, snapshot[1]);
+  free(snapshot);
+
+  /* Publish an invalid third node AND a duplicate Provider13: both must NACK without harming sibling nodes */
+  char const *bad_def = "APX/1.3\nN\"BadNode\"\nP\"Broken\"???\n";
+  apx_size_t const bad_def_size = (apx_size_t)strlen(bad_def);
+  apx_server_test_connection_clear_log(conn);
+  CuAssertIntEquals(
+    tc, APX_NO_ERROR, apx_server_test_connection_publish_remote_file(conn, bad_apx_addr, "BadNode.apx", bad_def_size));
+  apx_server_test_connection_run(conn);
+  apx_server_test_connection_clear_log(conn);
+  CuAssertIntEquals(tc, APX_NO_ERROR,
+    apx_server_test_connection_write_remote_data(conn, bad_apx_addr, (uint8_t const *)bad_def, bad_def_size));
+  apx_server_test_connection_run(conn);
+  CuAssertPtrEquals(tc, NULL, apx_node_manager_find(nm, "BadNode"));
+
+  /* Verify NACK emitted for BadNode */
+  CuAssertTrue(tc, apx_server_test_connection_log_length(conn) >= 1);
+  adt_bytearray_t *nack_pkt = apx_server_test_connection_get_log_packet(conn, 0);
+  uint8_t const *p_data = adt_bytearray_const_data(nack_pkt);
+  apx_size_t p_len = adt_bytearray_length(nack_pkt);
+  uint32_t msg_len = 0u;
+  p_data = numheader_decode32(p_data, p_data + p_len, &msg_len);
+  CuAssertPtrNotNull(tc, p_data);
+  uint32_t decoded_addr = 0u;
+  bool more_bit = false;
+  apx_size_t addr_size = rmf_address_decode(p_data, p_data + msg_len, &decoded_addr, &more_bit);
+  uint32_t nack_error = 0u;
+  char const *nack_name = NULL;
+  CuAssertTrue(
+    tc, rmf_decode_nack_cmd(p_data + addr_size, p_data + msg_len, &nack_error, &nack_name) >= RMF_CMD_NACK_SIZE);
+  CuAssertStrEquals(tc, "BadNode", nack_name);
+
+  /* Duplicate node name on the same connection must NACK with APX_NODE_ALREADY_EXISTS_ERROR */
+  apx_server_test_connection_clear_log(conn);
+  CuAssertIntEquals(tc, APX_NO_ERROR,
+    apx_server_test_connection_publish_remote_file(conn, dup_apx_addr, "Provider13.apx", prov_def_size));
+  apx_server_test_connection_run(conn);
+  CuAssertTrue(tc, apx_server_test_connection_log_length(conn) >= 1);
+  nack_pkt = apx_server_test_connection_get_log_packet(conn, 0);
+  p_data = adt_bytearray_const_data(nack_pkt);
+  p_len = adt_bytearray_length(nack_pkt);
+  p_data = numheader_decode32(p_data, p_data + p_len, &msg_len);
+  CuAssertPtrNotNull(tc, p_data);
+  addr_size = rmf_address_decode(p_data, p_data + msg_len, &decoded_addr, &more_bit);
+  nack_error = 0u;
+  nack_name = NULL;
+  CuAssertTrue(
+    tc, rmf_decode_nack_cmd(p_data + addr_size, p_data + msg_len, &nack_error, &nack_name) >= RMF_CMD_NACK_SIZE);
+  CuAssertUIntEquals(tc, (uint32_t)APX_NODE_ALREADY_EXISTS_ERROR, nack_error);
+  CuAssertStrEquals(tc, "Provider13", nack_name);
+
+  /* Sibling nodes must still be intact and route live updates */
+  uint8_t const live_val2[UINT16_SIZE] = {0xbcu, 0x9au};
+  CuAssertIntEquals(
+    tc, APX_NO_ERROR, apx_server_test_connection_write_remote_data(conn, prov_out_addr, live_val2, UINT16_SIZE));
+  apx_server_test_connection_run(conn);
+  snapshot = apx_node_data_take_require_port_data_snapshot(req_data);
+  CuAssertPtrNotNull(tc, snapshot);
+  CuAssertUIntEquals(tc, 0xbcu, snapshot[0]);
+  CuAssertUIntEquals(tc, 0x9au, snapshot[1]);
+  free(snapshot);
+
+  /* Clean teardown of intra-connected nodes on the same connection */
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_server_detach_connection(server, (apx_server_connection_t *)conn));
+  apx_server_run(server);
   apx_server_delete(server);
 }

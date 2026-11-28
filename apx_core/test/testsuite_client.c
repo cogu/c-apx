@@ -133,6 +133,8 @@ static void test_apx_client_read_port_dtl_u32(CuTest *tc);
 static void test_apx_client_read_struct_with_array(CuTest *tc);
 static void test_apx_client_read_array_of_structs(CuTest *tc);
 static void test_apx_client_error_event_listener(CuTest *tc);
+static void test_apx_client_multi_node_duplicate_name_rejected(CuTest *tc);
+static void test_apx_client_multi_node_reconnect_assigns_distinct_files(CuTest *tc);
 
 
 //////////////////////////////////////////////////////////////////////////////
@@ -163,6 +165,8 @@ CuSuite *testsuite_apx_client(void)
   SUITE_ADD_TEST(suite, test_apx_client_read_struct_with_array);
   SUITE_ADD_TEST(suite, test_apx_client_read_array_of_structs);
   SUITE_ADD_TEST(suite, test_apx_client_error_event_listener);
+  SUITE_ADD_TEST(suite, test_apx_client_multi_node_duplicate_name_rejected);
+  SUITE_ADD_TEST(suite, test_apx_client_multi_node_reconnect_assigns_distinct_files);
 
   return suite;
 }
@@ -787,5 +791,61 @@ static void test_apx_client_error_event_listener(CuTest *tc)
   CuAssertStrEquals(tc, "TestNode", spy.last_error_node);
 
   apx_client_unregister_event_listener(client, handle);
+  apx_client_delete(client);
+}
+
+static void test_apx_client_multi_node_duplicate_name_rejected(CuTest *tc)
+{
+  apx_client_t *client = apx_client_new();
+  CuAssertPtrNotNull(tc, client);
+
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_build_node(client, m_apx_definition1));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_build_node(client, m_apx_definition2));
+  CuAssertIntEquals(tc, 2, apx_client_get_num_attached_nodes(client));
+
+  apx_port_instance_t *port1 = apx_client_get_port_instance_by_name(client, "TestNode1", "U8Value");
+  apx_port_instance_t *port2 = apx_client_get_port_instance_by_name(client, "TestNode2", "U8Value");
+  CuAssertPtrNotNull(tc, port1);
+  CuAssertPtrNotNull(tc, port2);
+  CuAssertTrue(tc, port1 != port2);
+
+  CuAssertIntEquals(tc, APX_NODE_ALREADY_EXISTS_ERROR, apx_client_build_node(client, m_apx_definition1));
+  CuAssertIntEquals(tc, 2, apx_client_get_num_attached_nodes(client));
+  CuAssertPtrEquals(tc, port1, apx_client_get_port_instance_by_name(client, "TestNode1", "U8Value"));
+
+  apx_client_delete(client);
+}
+
+static void test_apx_client_multi_node_reconnect_assigns_distinct_files(CuTest *tc)
+{
+  apx_client_t *client = apx_client_new();
+  CuAssertPtrNotNull(tc, client);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_build_node(client, m_apx_definition1));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_build_node(client, m_apx_definition2));
+
+  testsocket_t *sock1 = testsocket_new();
+  CuAssertPtrNotNull(tc, sock1);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_connect_testsocket(client, sock1));
+  apx_file_manager_t *fm1 = apx_client_get_file_manager(client);
+  CuAssertPtrNotNull(tc, fm1);
+  apx_file_t *apx1 = apx_file_manager_find_local_file_by_name(fm1, "TestNode1.apx");
+  apx_file_t *apx2 = apx_file_manager_find_local_file_by_name(fm1, "TestNode2.apx");
+  apx_file_t *out1 = apx_file_manager_find_local_file_by_name(fm1, "TestNode1.out");
+  CuAssertPtrNotNull(tc, apx1);
+  CuAssertPtrNotNull(tc, apx2);
+  CuAssertPtrNotNull(tc, out1);
+  CuAssertTrue(tc, apx_file_get_address_without_flags(apx1) != apx_file_get_address_without_flags(apx2));
+
+  /* Disconnect and reconnect with a fresh socket — verifies old connection is freed and files re-created cleanly */
+  apx_client_disconnect(client);
+  testsocket_t *sock2 = testsocket_new();
+  CuAssertPtrNotNull(tc, sock2);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_connect_testsocket(client, sock2));
+  apx_file_manager_t *fm2 = apx_client_get_file_manager(client);
+  CuAssertPtrNotNull(tc, fm2);
+  CuAssertPtrNotNull(tc, apx_file_manager_find_local_file_by_name(fm2, "TestNode1.apx"));
+  CuAssertPtrNotNull(tc, apx_file_manager_find_local_file_by_name(fm2, "TestNode2.apx"));
+  CuAssertPtrNotNull(tc, apx_file_manager_find_local_file_by_name(fm2, "TestNode1.out"));
+
   apx_client_delete(client);
 }

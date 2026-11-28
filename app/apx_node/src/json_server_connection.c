@@ -180,7 +180,12 @@ static void json_server_connection_process_hash_value(json_server_connection_t *
     {
       result = APX_NULL_PTR_ERROR;
     }
-    if (result != APX_NO_ERROR)
+    if (result == APX_AMBIGUOUS_NODE_ERROR)
+    {
+      fprintf(stderr, "Warning: Ignoring write on ambiguous provide-port '%s'\n", key);
+      fflush(stderr);
+    }
+    else if (result != APX_NO_ERROR)
     {
       printf("Write failed on port '%s': %s\n", key, apx_strerror(result));
     }

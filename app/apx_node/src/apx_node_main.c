@@ -67,9 +67,11 @@ static int init_wsa(void);
 static apx_error_t init_json_message_server(void);
 static apx_error_t connect_to_apx_server(void);
 static apx_error_t start_json_message_server(void);
-static void print_parser_error(apx_connection_t *connection, int32_t error_line, apx_error_t error_code);
+static void print_parser_error(
+  apx_connection_t *connection, char const *file_path, int32_t error_line, apx_error_t error_code);
 static void print_parser_warning(apx_parser_warning_t const *warning);
-static void print_parser_warnings_and_errors(apx_connection_t *connection, int32_t error_line, apx_error_t error_code);
+static void print_parser_warnings_and_errors(
+  apx_connection_t *connection, char const *file_path, int32_t error_line, apx_error_t error_code);
 
 //////////////////////////////////////////////////////////////////////////////
 // PUBLIC VARIABLES
@@ -108,12 +110,11 @@ static adt_str_t *m_connect_address = NULL;
 static adt_str_t *m_ca_cert = NULL;
 static adt_str_t *m_client_cert = NULL;
 static adt_str_t *m_client_key = NULL;
-static adt_str_t m_definition_file;
+static adt_ary_t m_definition_files;
 static msocket_endpoint_type_t m_bind_resource_type = MSOCKET_ENDPOINT_UNKNOWN;
 static msocket_endpoint_type_t m_connect_resource_type = MSOCKET_ENDPOINT_UNKNOWN;
 
 /*** Other local variables***/
-static adt_str_t *m_apx_definition_str = NULL;
 static apx_connection_t *m_apx_connection = NULL;
 static int m_runFlag = 1;
 static bool m_messageServerRunning = false;
@@ -125,7 +126,7 @@ int main(int argc, char **argv)
 {
   m_bind_port = bind_port_default;
   m_connect_port = connect_port_default;
-  adt_str_create(&m_definition_file);
+  adt_ary_create(&m_definition_files, adt_str_vdelete);
   int retval = 0;
   argparse_result_t result = argparse_exec(argc, (const char **)argv, argparse_cbk);
   if (result == ARGPARSE_SUCCESS)
@@ -164,7 +165,7 @@ int main(int argc, char **argv)
     {
       print_usage(argv[0]);
     }
-    if (adt_str_length(&m_definition_file) == 0)
+    if (adt_ary_length(&m_definition_files) == 0)
     {
       if (!m_display_version && !m_display_help)
       {
@@ -200,7 +201,6 @@ int main(int argc, char **argv)
         retval = 1;
         goto SHUTDOWN;
       }
-      m_apx_definition_str = read_definition_file(&m_definition_file);
       if (m_compressed)
       {
         apx_error_t const compression_error =
@@ -212,13 +212,22 @@ int main(int argc, char **argv)
           goto SHUTDOWN;
         }
       }
-      if (m_apx_definition_str != NULL)
+      int32_t const num_files = adt_ary_length(&m_definition_files);
+      for (int32_t i = 0; i < num_files; i++)
       {
+        adt_str_t *def_path = (adt_str_t *)adt_ary_value(&m_definition_files, i);
+        adt_str_t *definition_str = read_definition_file(def_path);
+        if (definition_str == NULL)
+        {
+          fprintf(stderr, "Error: Could not read file '%s'\n", adt_str_cstr(def_path));
+          retval = 1;
+          goto SHUTDOWN;
+        }
         uint8_t signature_data[RMF_SIGNATURE_SIZE_ECDSA_P256];
         bool has_signature = false;
         if (!m_no_signature)
         {
-          adt_str_t *sig_path = cutil_path_append_extension(adt_str_cstr(&m_definition_file), ".sig");
+          adt_str_t *sig_path = cutil_path_append_extension(adt_str_cstr(def_path), ".sig");
           if (sig_path != NULL)
           {
             if (cutil_file_exists(adt_str_cstr(sig_path)))
@@ -236,7 +245,7 @@ int main(int argc, char **argv)
           }
           if (!has_signature)
           {
-            sig_path = cutil_path_replace_extension(adt_str_cstr(&m_definition_file), ".sig");
+            sig_path = cutil_path_replace_extension(adt_str_cstr(def_path), ".sig");
             if (sig_path != NULL)
             {
               if (cutil_file_exists(adt_str_cstr(sig_path)))
@@ -255,116 +264,104 @@ int main(int argc, char **argv)
           }
         }
 
-        printf("Parsing %s (%d bytes)...", adt_str_cstr(&m_definition_file), adt_str_size(m_apx_definition_str));
+        printf("Parsing %s (%d bytes)...", adt_str_cstr(def_path), adt_str_size(definition_str));
         apx_error_t rc;
         if (has_signature)
         {
           rc = apx_connection_attach_node_signed(
-            m_apx_connection, m_apx_definition_str, RMF_SIGNATURE_TYPE_ECDSA_P256, signature_data);
+            m_apx_connection, definition_str, RMF_SIGNATURE_TYPE_ECDSA_P256, signature_data);
         }
         else
         {
-          rc = apx_connection_attach_node(m_apx_connection, m_apx_definition_str);
+          rc = apx_connection_attach_node(m_apx_connection, definition_str);
         }
+        adt_str_delete(definition_str);
         if (rc != APX_NO_ERROR)
         {
           int32_t errorLine = apx_connection_get_last_error_line(m_apx_connection);
           printf("Failed\n");
-          print_parser_warnings_and_errors(m_apx_connection, errorLine, rc);
+          print_parser_warnings_and_errors(m_apx_connection, adt_str_cstr(def_path), errorLine, rc);
           retval = 1;
           goto SHUTDOWN;
         }
-        else
+        printf("OK\n");
+        print_parser_warnings_and_errors(m_apx_connection, adt_str_cstr(def_path), 0, APX_NO_ERROR);
+        apx_node_instance_t *node_instance = apx_connection_get_last_attached_node(m_apx_connection);
+        if (node_instance != NULL)
         {
-          apx_node_instance_t *node_instance;
-          apx_size_t num_provide_ports;
-          apx_size_t num_require_ports;
-          printf("OK\n");
-          print_parser_warnings_and_errors(m_apx_connection, 0, APX_NO_ERROR);
-          node_instance = apx_connection_get_last_attached_node(m_apx_connection);
-          if (node_instance != NULL)
-          {
-            num_provide_ports = apx_node_instance_get_num_provide_ports(node_instance);
-            num_require_ports = apx_node_instance_get_num_require_ports(node_instance);
-            printf("\t%s: Provide-Ports: %d, Require-Ports: %d\n", apx_node_instance_get_name(node_instance),
-              (int)num_provide_ports, (int)num_require_ports);
-          }
-          if (m_check)
-          {
-            goto SHUTDOWN;
-          }
-          if (m_use_vsock)
-          {
-            printf(
-              "Connecting to APX server at vsock://%u:%u...", (unsigned int)m_vsock_cid, (unsigned int)m_vsock_port);
-          }
-          else
-          {
-            printf("Connecting to APX server at %s...", adt_str_cstr(m_connect_address));
-          }
-          rc = connect_to_apx_server();
+          apx_size_t const num_provide_ports = apx_node_instance_get_num_provide_ports(node_instance);
+          apx_size_t const num_require_ports = apx_node_instance_get_num_require_ports(node_instance);
+          printf("\t%s: Provide-Ports: %d, Require-Ports: %d\n", apx_node_instance_get_name(node_instance),
+            (int)num_provide_ports, (int)num_require_ports);
+        }
+      }
+      if (m_check)
+      {
+        goto SHUTDOWN;
+      }
+      if (m_use_vsock)
+      {
+        printf("Connecting to APX server at vsock://%u:%u...", (unsigned int)m_vsock_cid, (unsigned int)m_vsock_port);
+      }
+      else
+      {
+        printf("Connecting to APX server at %s...", adt_str_cstr(m_connect_address));
+      }
+      apx_error_t rc = connect_to_apx_server();
+      if (rc == APX_NO_ERROR)
+      {
+#ifndef _WIN32
+        sigset_t mask, oldmask;
+#endif
+        printf("OK\n");
+        if (!m_no_bind)
+        {
+          printf("Initializing JSON message server...");
+          rc = init_json_message_server();
           if (rc == APX_NO_ERROR)
           {
-#ifndef _WIN32
-            sigset_t mask, oldmask;
-#endif
             printf("OK\n");
-            if (!m_no_bind)
-            {
-              printf("Initializing JSON message server...");
-              rc = init_json_message_server();
-              if (rc == APX_NO_ERROR)
-              {
-                printf("OK\n");
-              }
-              else
-              {
-                printf("Failed (%d)\n", (int)rc);
-                goto SHUTDOWN;
-              }
-              printf("Starting JSON message server at \"%s\"...", adt_str_cstr(m_bind_address));
-              rc = start_json_message_server();
-              if (rc == APX_NO_ERROR)
-              {
-                printf("OK\n");
-                m_messageServerRunning = true;
-              }
-              else
-              {
-                printf("Failed (%d)\n", (int)rc);
-                goto SHUTDOWN;
-              }
-            }
-#ifdef _WIN32
-            while (m_runFlag)
-            {
-              SLEEP(1);
-            }
-#else
-            signal_handler_setup();
-            sigemptyset(&mask);
-            sigaddset(&mask, SIGINT);
-            sigaddset(&mask, SIGTERM);
-            sigprocmask(SIG_BLOCK, &mask, &oldmask);
-            while (m_runFlag)
-            {
-              sigsuspend(&oldmask);
-            }
-            sigprocmask(SIG_UNBLOCK, &mask, NULL);
-#endif
           }
           else
           {
             printf("Failed (%d)\n", (int)rc);
-            retval = 1;
+            goto SHUTDOWN;
+          }
+          printf("Starting JSON message server at \"%s\"...", adt_str_cstr(m_bind_address));
+          rc = start_json_message_server();
+          if (rc == APX_NO_ERROR)
+          {
+            printf("OK\n");
+            m_messageServerRunning = true;
+          }
+          else
+          {
+            printf("Failed (%d)\n", (int)rc);
+            goto SHUTDOWN;
           }
         }
+#ifdef _WIN32
+        while (m_runFlag)
+        {
+          SLEEP(1);
+        }
+#else
+        signal_handler_setup();
+        sigemptyset(&mask);
+        sigaddset(&mask, SIGINT);
+        sigaddset(&mask, SIGTERM);
+        sigprocmask(SIG_BLOCK, &mask, &oldmask);
+        while (m_runFlag)
+        {
+          sigsuspend(&oldmask);
+        }
+        sigprocmask(SIG_UNBLOCK, &mask, NULL);
+#endif
       }
       else
       {
-        fprintf(stderr, "Error: Could not read file '%s'\n", adt_str_cstr(&m_definition_file));
+        printf("Failed (%d)\n", (int)rc);
         retval = 1;
-        goto SHUTDOWN;
       }
     }
   }
@@ -599,7 +596,16 @@ static argparse_result_t argparse_cbk(const char *short_name, const char *long_n
     }
     else
     {
-      adt_str_set_cstr(&m_definition_file, value);
+      adt_str_t *path = adt_str_new_cstr(value);
+      if (path == NULL)
+      {
+        return ARGPARSE_MEM_ERROR;
+      }
+      if (adt_ary_push(&m_definition_files, path) != ADT_NO_ERROR)
+      {
+        adt_str_delete(path);
+        return ARGPARSE_MEM_ERROR;
+      }
     }
   }
   return ARGPARSE_SUCCESS;
@@ -638,7 +644,7 @@ static void print_usage(const char *arg0)
          "[--tls] [--ca-cert ca_path] [--client-cert cert_path] [--client-key key_path] "
          "[--vsock <cid>:<port>] "
          "[--version] [-h --help] "
-         "definition_file\n",
+         "definition_file [definition_file ...]\n",
     arg0);
 }
 
@@ -667,13 +673,11 @@ static void application_shutdown(void)
 
 static void application_cleanup(void)
 {
-  adt_str_destroy(&m_definition_file);
+  adt_ary_destroy(&m_definition_files);
   if (m_bind_address)
     adt_str_delete(m_bind_address);
   if (m_connect_address)
     adt_str_delete(m_connect_address);
-  if (m_apx_definition_str != NULL)
-    adt_str_delete(m_apx_definition_str);
   if (m_ca_cert)
     adt_str_delete(m_ca_cert);
   if (m_client_cert)
@@ -880,7 +884,8 @@ static apx_error_t start_json_message_server(void)
   return APX_INVALID_ARGUMENT_ERROR;
 }
 
-static void print_parser_error(apx_connection_t *connection, int32_t error_line, apx_error_t error_code)
+static void print_parser_error(
+  apx_connection_t *connection, char const *file_path, int32_t error_line, apx_error_t error_code)
 {
   if (error_line > 0)
   {
@@ -890,7 +895,7 @@ static void print_parser_error(apx_connection_t *connection, int32_t error_line,
   {
     fprintf(stderr, "Error: %s (code %d)\n", apx_strerror(error_code), (int)error_code);
   }
-  adt_str_t *diagnostic = apx_connection_format_parse_error(connection, adt_str_cstr(&m_definition_file));
+  adt_str_t *diagnostic = apx_connection_format_parse_error(connection, file_path);
   if (diagnostic != NULL)
   {
     char const *diag_cstr = adt_str_cstr(diagnostic);
@@ -919,12 +924,13 @@ static void print_parser_warning(apx_parser_warning_t const *warning)
   }
 }
 
-static void print_parser_warnings_and_errors(apx_connection_t *connection, int32_t error_line, apx_error_t error_code)
+static void print_parser_warnings_and_errors(
+  apx_connection_t *connection, char const *file_path, int32_t error_line, apx_error_t error_code)
 {
   bool error_pending = (error_code != APX_NO_ERROR);
   if (error_pending && (error_line <= 0))
   {
-    print_parser_error(connection, error_line, error_code);
+    print_parser_error(connection, file_path, error_line, error_code);
     error_pending = false;
   }
   int32_t num_warnings = apx_connection_num_warnings(connection);
@@ -936,7 +942,7 @@ static void print_parser_warnings_and_errors(apx_connection_t *connection, int32
       int32_t line = apx_parser_warning_get_line(warning);
       if (error_pending && (line >= error_line))
       {
-        print_parser_error(connection, error_line, error_code);
+        print_parser_error(connection, file_path, error_line, error_code);
         error_pending = false;
       }
       print_parser_warning(warning);
@@ -944,6 +950,6 @@ static void print_parser_warnings_and_errors(apx_connection_t *connection, int32
   }
   if (error_pending)
   {
-    print_parser_error(connection, error_line, error_code);
+    print_parser_error(connection, file_path, error_line, error_code);
   }
 }

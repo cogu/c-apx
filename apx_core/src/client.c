@@ -395,6 +395,12 @@ void apx_client_attach_connection(apx_client_t *self, apx_client_connection_t *c
 {
   if ((self != NULL) && (connection != NULL))
   {
+    if ((self->connection != NULL) && (self->connection != connection))
+    {
+      apx_connection_base_stop(&self->connection->base);
+      apx_connection_base_close(&self->connection->base);
+      apx_connection_base_delete(&self->connection->base);
+    }
     self->connection = connection;
     if (self->rmf_version_id != 0)
     {

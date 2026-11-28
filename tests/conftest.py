@@ -342,13 +342,20 @@ def spawn_apx_node(apx_server: ApxServerInstance, apx_node_bin: str, tmp_path: P
     node_counter = 0
 
     def _spawn(
-        definition_file: str | Path,
+        definition_file: str | Path | list[str | Path] | tuple[str | Path, ...],
         *,
         bind: bool | str | Path = False,
         extra_args: list[str] | None = None
     ) -> ApxNodeInstance:
         nonlocal node_counter
         node_counter += 1
+
+        if isinstance(definition_file, (list, tuple)):
+            def_files = [str(f) for f in definition_file]
+            primary_def = definition_file[0]
+        else:
+            def_files = [str(definition_file)]
+            primary_def = definition_file
 
         bind_path = None
         cmd = [apx_node_bin, *apx_server.client_args()]
@@ -367,7 +374,7 @@ def spawn_apx_node(apx_server: ApxServerInstance, apx_node_bin: str, tmp_path: P
         if extra_args:
             cmd.extend(extra_args)
 
-        cmd.append(str(definition_file))
+        cmd.extend(def_files)
 
         stdbuf_bin = shutil.which("stdbuf")
         if stdbuf_bin:
@@ -382,7 +389,7 @@ def spawn_apx_node(apx_server: ApxServerInstance, apx_node_bin: str, tmp_path: P
             preexec_fn=_set_pdeathsig
         )
 
-        node = ApxNodeInstance(proc, definition_file, bind_path=bind_path)
+        node = ApxNodeInstance(proc, primary_def, bind_path=bind_path)
         nodes.append(node)
 
         if bind_path:

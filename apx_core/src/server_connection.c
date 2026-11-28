@@ -699,8 +699,10 @@ static apx_error_t process_new_definition_data_file(apx_server_connection_t *sel
     }
     else
     {
-         // node already exist with that name
-      retval = APX_NODE_ALREADY_EXISTS_ERROR;
+      // Node already exists with that name on this connection: reject without tearing down sibling nodes
+      apx_node_manager_reject_definition(node_manager, file, APX_DEFINITION_STAGE_ADMISSION,
+        APX_NODE_ALREADY_EXISTS_ERROR, APX_NODE_ALREADY_EXISTS_ERROR);
+      retval = APX_NO_ERROR;
     }
     return retval;
   }

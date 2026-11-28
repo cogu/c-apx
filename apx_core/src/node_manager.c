@@ -363,7 +363,12 @@ apx_error_t apx_node_manager_build_node_from_data(apx_node_manager_t *self, apx_
     free(definition_data);
     if (self->parent_connection != NULL)
     {
-      apx_file_manager_receiver_reset(&self->parent_connection->file_manager.receiver);
+      if ((def_file == NULL) ||
+        (apx_file_manager_receiver_active_address(&self->parent_connection->file_manager.receiver) ==
+          apx_file_get_address_without_flags(def_file)))
+      {
+        apx_file_manager_receiver_reset(&self->parent_connection->file_manager.receiver);
+      }
     }
     if (server != NULL && node_instance->definition_memory_reservation != 0u)
     {
@@ -466,7 +471,11 @@ apx_error_t apx_node_manager_reject_definition(apx_node_manager_t *self, apx_fil
   apx_file_set_notification_handler(file, NULL);
   if (self->parent_connection != NULL)
   {
-    apx_file_manager_receiver_reset(&self->parent_connection->file_manager.receiver);
+    uint32_t const file_addr = apx_file_get_address_without_flags(file);
+    if (apx_file_manager_receiver_active_address(&self->parent_connection->file_manager.receiver) == file_addr)
+    {
+      apx_file_manager_receiver_reset(&self->parent_connection->file_manager.receiver);
+    }
   }
   if (self->parent_connection != NULL && self->mode == APX_SERVER_MODE)
   {
@@ -733,8 +742,13 @@ static apx_error_t create_node_instance(
   {
     return APX_INVALID_ARGUMENT_ERROR;
   }
+  char const *node_name = apx_node_get_name(node);
+  if ((self->mode == APX_CLIENT_MODE) && (node_name != NULL) && (apx_node_manager_find(self, node_name) != NULL))
+  {
+    return APX_NODE_ALREADY_EXISTS_ERROR;
+  }
   apx_error_t result = APX_NO_ERROR;
-  apx_node_instance_t *node_instance = apx_node_instance_new(self->mode, apx_node_get_name(node));
+  apx_node_instance_t *node_instance = apx_node_instance_new(self->mode, node_name);
   if (node_instance == NULL)
   {
     return APX_MEM_ERROR;

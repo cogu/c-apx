@@ -17,7 +17,7 @@ Synopsis
             [--tls] [--ca-cert <path>] [--client-cert <path>] [--client-key <path>]
             [--vsock <cid>:<port>]
             [--version] [-h | --help]
-            <file.apx>
+            <file.apx> [<file2.apx> ...]
 
 Command-Line Options
 --------------------
@@ -28,8 +28,11 @@ Command-Line Options
 
    * - Option
      - Description
-   * - ``<file.apx>``
-     - Path to the APX definition file describing the node, port interfaces, and data types (mandatory argument).
+   * - ``<file.apx> [<file2.apx> ...]``
+     - One or more paths to APX definition files describing nodes hosted on the same APX client connection
+       (at least one file is mandatory). If multiple loaded nodes define the same provide-port name, ``apx-node``
+       emits a startup warning and marks that provide-port name as ambiguous so JSON control writes targeting it
+       are ignored while all unambiguous provide-ports remain controllable.
    * - ``-b <endpoint>``, ``--bind <endpoint>``
      - Endpoint on which ``apx-node`` starts its local JSON message server. Accepts a UNIX domain socket path or a
        TCP address with optional ``:port`` (e.g. ``127.0.0.1:5100``, ``localhost:5100``, or ``[::1]:5100``).

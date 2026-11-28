@@ -43,6 +43,7 @@ static apx_error_t apx_connection_prepare_provide_ports(apx_connection_t *self, 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE VARIABLES
 //////////////////////////////////////////////////////////////////////////////
+static uint8_t m_ambiguous_port_marker = 0u;
 
 //////////////////////////////////////////////////////////////////////////////
 // PUBLIC FUNCTIONS
@@ -287,13 +288,18 @@ apx_error_t apx_connection_write_provide_port_data(
   {
     apx_error_t result;
     MUTEX_LOCK(self->mutex);
-    apx_port_instance_t *port_instance =
-      (apx_port_instance_t *)adt_hash_value(&self->provide_port_lookup_table, provide_port_name);
-    if (port_instance == NULL)
+    void *entry = adt_hash_value(&self->provide_port_lookup_table, provide_port_name);
+    if (entry == NULL)
     {
       MUTEX_UNLOCK(self->mutex);
       return APX_INVALID_NAME_ERROR;
     }
+    if (entry == (void *)&m_ambiguous_port_marker)
+    {
+      MUTEX_UNLOCK(self->mutex);
+      return APX_AMBIGUOUS_NODE_ERROR;
+    }
+    apx_port_instance_t *port_instance = (apx_port_instance_t *)entry;
     result = apx_client_write_port_data(self->client, port_instance, dv_value);
     MUTEX_UNLOCK(self->mutex);
     return result;
@@ -403,7 +409,33 @@ static apx_error_t apx_connection_prepare_provide_ports(apx_connection_t *self, 
         retval = APX_NULL_PTR_ERROR;
         break;
       }
-      adt_hash_set(&self->provide_port_lookup_table, port_name, (void *)port_instance);
+      void *existing = adt_hash_value(&self->provide_port_lookup_table, port_name);
+      if (existing == NULL)
+      {
+        adt_hash_set(&self->provide_port_lookup_table, port_name, (void *)port_instance);
+      }
+      else
+      {
+        char const *node_name = apx_node_instance_get_name(node_instance);
+        if (existing == (void *)&m_ambiguous_port_marker)
+        {
+          fprintf(stderr, "Warning: Provide-port '%s' in node '%s' is ambiguous and cannot be controlled via JSON\n",
+            port_name, (node_name != NULL) ? node_name : "<unknown>");
+        }
+        else
+        {
+          apx_port_instance_t *first_port = (apx_port_instance_t *)existing;
+          apx_node_instance_t *first_node_instance = apx_port_instance_parent(first_port);
+          char const *first_node =
+            (first_node_instance != NULL) ? apx_node_instance_get_name(first_node_instance) : "<unknown>";
+          fprintf(stderr,
+            "Warning: Ambiguous provide-port '%s' defined by multiple nodes ('%s' and '%s'); it cannot be controlled "
+            "via JSON\n",
+            port_name, (first_node != NULL) ? first_node : "<unknown>", (node_name != NULL) ? node_name : "<unknown>");
+          adt_hash_set(&self->provide_port_lookup_table, port_name, (void *)&m_ambiguous_port_marker);
+        }
+        fflush(stderr);
+      }
     }
   }
   else

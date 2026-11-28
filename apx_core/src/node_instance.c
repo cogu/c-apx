@@ -1449,7 +1449,13 @@ void apx_node_instance_clear_connector_table(apx_node_instance_t *self)
   if (self != NULL)
   {
     MUTEX_LOCK(self->lock);
-    apx_port_connector_list_clear(self->connector_table);
+    if (self->connector_table != NULL)
+    {
+      for (apx_size_t port_id = 0u; port_id < self->num_provide_ports; port_id++)
+      {
+        apx_port_connector_list_clear(&self->connector_table[port_id]);
+      }
+    }
     MUTEX_UNLOCK(self->lock);
   }
 }
@@ -1963,6 +1969,12 @@ static apx_error_t apx_node_instance_attach_to_file_manager_client_mode(
   rmf_file_info_t file_info;
   apx_error_t result = APX_NO_ERROR;
 
+  self->definition_file = NULL;
+  self->provide_port_data_file = NULL;
+  self->require_port_data_file = NULL;
+  self->provide_port_count_file = NULL;
+  self->require_port_count_file = NULL;
+
   if (apx_node_instance_has_provide_port_data(self))
   {
     apx_node_instance_set_provide_port_data_state(self, APX_DATA_STATE_WAITING_FOR_FILE_OPEN_REQUEST);
@@ -1995,6 +2007,7 @@ static apx_error_t apx_node_instance_attach_to_file_manager_client_mode(
     {
       return APX_FILE_CREATE_ERROR;
     }
+    self->definition_file = definition_data_file;
     set_file_notification_handler(self, definition_data_file);
   }
   if (result == APX_NO_ERROR)
