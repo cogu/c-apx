@@ -236,33 +236,33 @@ def test_apxmon_nodes_and_get_apx(apx_server_with_monitor, apxmon_bin: str, apx_
 
     try:
         assert node.wait_for_output("[APX-CONNECTION] connected to APX server", timeout=3.0)
-        _wait_for_node(sock, apxmon_bin, "apx_sender", timeout=3.0)
+        _wait_for_node(sock, apxmon_bin, "unsigned_sender", timeout=3.0)
 
         # Run nodes in text format
         res = subprocess.run([apxmon_bin, "-c", sock, "nodes"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
         assert "CONN_ID" in res.stdout
         assert "NODE_NAME" in res.stdout
-        assert "apx_sender" in res.stdout
+        assert "unsigned_sender" in res.stdout
 
         # Run nodes in json format
         res_json = subprocess.run([apxmon_bin, "-c", sock, "--json", "nodes"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
         nodes = json.loads(res_json.stdout)
         assert isinstance(nodes, list)
-        matching = [n for n in nodes if n.get("node_name") == "apx_sender"]
+        matching = [n for n in nodes if n.get("node_name") == "unsigned_sender"]
         assert len(matching) == 1
         assert matching[0]["provide_port_count"] >= 1
 
         # Run get-apx in text format
-        res_def = subprocess.run([apxmon_bin, "-c", sock, "get-apx", "apx_sender"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        res_def = subprocess.run([apxmon_bin, "-c", sock, "get-apx", "unsigned_sender"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         assert res_def.returncode == 0, f"res_def failed:\nstdout: {res_def.stdout}\nstderr: {res_def.stderr}"
         assert "APX/1.3" in res_def.stdout
-        assert 'N"apx_sender"' in res_def.stdout
+        assert 'N"unsigned_sender"' in res_def.stdout
 
         # Run get-apx in json format
-        res_def_json = subprocess.run([apxmon_bin, "-c", sock, "--json", "get-apx", "apx_sender"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        res_def_json = subprocess.run([apxmon_bin, "-c", sock, "--json", "get-apx", "unsigned_sender"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         assert res_def_json.returncode == 0, f"res_def_json failed:\nstdout: {res_def_json.stdout}\nstderr: {res_def_json.stderr}"
         def_obj = json.loads(res_def_json.stdout)
-        assert def_obj.get("node_name") == "apx_sender"
+        assert def_obj.get("node_name") == "unsigned_sender"
         assert "APX/1.3" in def_obj.get("definition", "")
     finally:
         node.stop()
@@ -300,13 +300,13 @@ def test_apxmon_routing(apx_server_with_monitor, apxmon_bin: str, apx_node_bin: 
 
     try:
         assert listener.wait_for_output("[APX-CONNECTION] connected to APX server", timeout=3.0)
-        _wait_for_node(sock, apxmon_bin, "apx_listener", timeout=3.0)
+        _wait_for_node(sock, apxmon_bin, "unsigned_listener", timeout=3.0)
 
         # Before sender is connected: VehicleSpeed should be unconnected
         res_unconn = subprocess.run([apxmon_bin, "-c", sock, "routing", "--unconnected"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
         assert "VehicleSpeed" in res_unconn.stdout
         assert "-" in res_unconn.stdout
-        assert "apx_listener" in res_unconn.stdout
+        assert "unsigned_listener" in res_unconn.stdout
 
         res_unconn_json = subprocess.run([apxmon_bin, "-c", sock, "--json", "routing", "--unconnected"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
         unconn_list = json.loads(res_unconn_json.stdout)
@@ -315,11 +315,11 @@ def test_apxmon_routing(apx_server_with_monitor, apxmon_bin: str, apx_node_bin: 
         # Test --no-provider
         res_np = subprocess.run([apxmon_bin, "-c", sock, "routing", "--no-provider"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
         assert "VehicleSpeed" in res_np.stdout
-        assert "apx_listener" in res_np.stdout
+        assert "unsigned_listener" in res_np.stdout
 
         res_np_strip = subprocess.run([apxmon_bin, "-c", sock, "routing", "--no-provider", "--strip-id"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
         assert "VehicleSpeed" in res_np_strip.stdout
-        assert "apx_listener" in res_np_strip.stdout
+        assert "unsigned_listener" in res_np_strip.stdout
         assert ":" not in res_np_strip.stdout
 
         # Start sender node
@@ -328,7 +328,7 @@ def test_apxmon_routing(apx_server_with_monitor, apxmon_bin: str, apx_node_bin: 
 
         try:
             assert sender.wait_for_output("[APX-CONNECTION] connected to APX server", timeout=3.0)
-            _wait_for_node(sock, apxmon_bin, "apx_sender", timeout=3.0)
+            _wait_for_node(sock, apxmon_bin, "unsigned_sender", timeout=3.0)
 
             # Route should now exist
             res_routes = subprocess.run([apxmon_bin, "-c", sock, "routing"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
@@ -631,10 +631,10 @@ def test_apxmon_watch(
     try:
         assert sender.wait_for_output("[APX-CONNECTION] connected to APX server", timeout=3.0)
         wait_for_unix_socket(bind_socket, timeout=3.0)
-        _wait_for_node(sock, apxmon_bin, "apx_sender", timeout=3.0)
+        _wait_for_node(sock, apxmon_bin, "unsigned_sender", timeout=3.0)
 
         # Launch apxmon watch as background process
-        selectors = ["apx_sender:VehicleSpeed", "apx_sender:VehicleMode"][:selector_count]
+        selectors = ["unsigned_sender:VehicleSpeed", "unsigned_sender:VehicleMode"][:selector_count]
         initial_values = [(1, 2, "FFFF"), (0, 1, "0F")][:selector_count]
         watch_cmd = [
             apxmon_bin, "-c", sock, *(["--json"] if json_output else []),
@@ -842,7 +842,7 @@ def test_apxmon_dump_live_data(
             assert written.returncode == 0
             assert listener.wait_for_output(f'"VehicleSpeed": {value}', timeout=3.0)
             expected = b"\x0f" + value.to_bytes(2, "little") + b"\xff" * 4 + bytes(21)
-            for name, extension in (("apx_sender", ".out"), ("apx_listener", ".in")):
+            for name, extension in (("unsigned_sender", ".out"), ("unsigned_listener", ".in")):
                 subprocess.run(
                     [*command, name], cwd=tmp_path,
                     capture_output=True, text=True, check=True, timeout=10.0,

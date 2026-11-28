@@ -1,5 +1,5 @@
 APX/1.2
-N"apx_listen"
+N"string_sender"
 P"UserName"a[40]
 P"UserInfo"{"Name"a[40]"Id"L}
 

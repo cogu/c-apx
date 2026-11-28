@@ -1,5 +1,5 @@
 APX/1.3
-N"apx_sender"
+N"unsigned_sender"
 P"VehicleMode"C(0,15):=15
 P"VehicleSpeed"S:=65535
 P"UserId"L:=0xFFFFFFFF
