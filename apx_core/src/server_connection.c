@@ -285,10 +285,10 @@ uint64_t apx_server_connection_get_connect_monotonic_time_ns(apx_server_connecti
 {
   if (self != NULL)
   {
-    MUTEX_T *lock = (MUTEX_T *)&self->state_lock;
-    MUTEX_LOCK(*lock);
+    apx_server_connection_t *mutable_self = (apx_server_connection_t *)self;
+    MUTEX_LOCK(mutable_self->state_lock);
     uint64_t const ts = self->connect_monotonic_time_ns;
-    MUTEX_UNLOCK(*lock);
+    MUTEX_UNLOCK(mutable_self->state_lock);
     return ts;
   }
   return 0u;
@@ -628,10 +628,10 @@ apx_connection_state_t apx_server_connection_get_connection_state(apx_server_con
 {
   if (self != NULL)
   {
-    MUTEX_T *lock = (MUTEX_T *)&self->state_lock;
-    MUTEX_LOCK(*lock);
+    apx_server_connection_t *mutable_self = (apx_server_connection_t *)self;
+    MUTEX_LOCK(mutable_self->state_lock);
     apx_connection_state_t const state = self->connection_state;
-    MUTEX_UNLOCK(*lock);
+    MUTEX_UNLOCK(mutable_self->state_lock);
     return state;
   }
   return APX_CONNECTION_STATE_CLOSED;

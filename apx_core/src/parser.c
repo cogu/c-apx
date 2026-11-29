@@ -647,7 +647,14 @@ static void parser_set_error_at(apx_parser_t *self, apx_error_t error_code, int3
     {
       for (size_t i = 0u; i < line_len; ++i)
       {
-        copy[i] = (raw_begin[i] == 0x00u) ? '?' : (char)raw_begin[i];
+        if (raw_begin[i] == 0x00u)
+        {
+          copy[i] = '?';
+        }
+        else
+        {
+          copy[i] = (char)raw_begin[i];
+        }
       }
       copy[line_len] = '\0';
       self->error_line_text = copy;
