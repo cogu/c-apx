@@ -106,21 +106,19 @@ int main(int argc, char **argv)
 
   setvbuf(stdout, NULL, _IOLBF, 0);
 
-#ifdef _WIN32
-  WSADATA wsa_data;
-  if (WSAStartup(MAKEWORD(2, 2), &wsa_data) != 0)
-  {
-    fprintf(stderr, "Error: WSAStartup failed\n");
-    return 1;
-  }
-#endif
-
   signal(SIGINT, on_signal);
   signal(SIGTERM, on_signal);
 
   simple_client_ctx_t ctx;
   memset(&ctx, 0, sizeof(ctx));
   MUTEX_INIT(ctx.lock);
+#ifdef _WIN32
+  if (ctx.lock == NULL)
+  {
+    fprintf(stderr, "Error: Failed to create mutex\n");
+    return 1;
+  }
+#endif
 
   // 1. Create the APX client instance
   ctx.client = apx_client_new();
@@ -128,9 +126,6 @@ int main(int argc, char **argv)
   {
     fprintf(stderr, "Error: Failed to allocate APX client\n");
     MUTEX_DESTROY(ctx.lock);
-#ifdef _WIN32
-    WSACleanup();
-#endif
     return 1;
   }
 
@@ -152,9 +147,6 @@ int main(int argc, char **argv)
       (int)apx_client_get_error_line(ctx.client));
     apx_client_delete(ctx.client);
     MUTEX_DESTROY(ctx.lock);
-#ifdef _WIN32
-    WSACleanup();
-#endif
     return 1;
   }
 
@@ -166,9 +158,6 @@ int main(int argc, char **argv)
     fprintf(stderr, "Error: Failed to resolve port handles\n");
     apx_client_delete(ctx.client);
     MUTEX_DESTROY(ctx.lock);
-#ifdef _WIN32
-    WSACleanup();
-#endif
     return 1;
   }
 
@@ -180,9 +169,6 @@ int main(int argc, char **argv)
     fprintf(stderr, "Error: Failed to connect to '%s': %s\n", connect_endpoint, apx_strerror(rc));
     apx_client_delete(ctx.client);
     MUTEX_DESTROY(ctx.lock);
-#ifdef _WIN32
-    WSACleanup();
-#endif
     return 1;
   }
 
@@ -203,9 +189,6 @@ int main(int argc, char **argv)
   apx_client_disconnect(ctx.client);
   apx_client_delete(ctx.client);
   MUTEX_DESTROY(ctx.lock);
-#ifdef _WIN32
-  WSACleanup();
-#endif
   return 0;
 }
 
