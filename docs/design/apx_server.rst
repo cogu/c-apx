@@ -6,6 +6,11 @@ its interaction with monitoring and logging. For daemon operation and
 configuration, see :doc:`../apps/apx_server`. For embedding the server or
 writing extensions, see :doc:`../guides/server_programming`.
 
+The `RemoteFile v1.1 compression specification
+<https://apx.readthedocs.io/en/latest/specifications/protocols/remotefile1_1.html#compressed-definition-transfer>`_
+defines the wire representation. This page describes how ``c-apx`` handles
+it in memory and admits node definitions.
+
 Encoded and Logical Definitions
 -------------------------------
 
@@ -31,29 +36,35 @@ destroyed. Client-side selection is described in :doc:`../guides/c_client`.
 
 Consumers must not inspect an incomplete or unverified definition buffer.
 A successfully loaded node reaches ``APX_DATA_STATE_SYNCHRONIZED`` only after
-validation, compilation, and file-manager attachment succeed. Any local
-C-string terminator is outside the logical size and is not hashed or signed.
+validation, compilation or restoration from cache, and file-manager
+attachment succeed. Any local C-string terminator is outside the logical
+size and is not hashed or signed.
 
 Definition Admission Pipeline
 -----------------------------
 
 When a client publishes a definition file, the receiver:
 
-1. Validates publication metadata.
-2. Rejects unsigned publication immediately if signed nodes are required.
-3. Checks individual size limits and reserves the server-wide temporary-buffer
-   budget before allocating definition buffers or requesting the file.
-4. Reassembles transfer data. Compressed definitions must start at offset
-   zero, use sequential, non-overlapping fragments, and clear ``MORE_BIT``
-   only at the declared encoded end.
-5. Decompresses compressed data with a strict output bound, requiring a
-   complete zlib stream, valid Adler-32 checksum, no trailing data, and the
-   exact advertised logical size. See :doc:`../api/apx_compress`.
-6. Verifies any SHA-256 digest and applicable ECDSA-P256 signature over the
-   exact logical bytes.
-7. Parses and compiles the definition, attaches the node to its file
-   manager, releases temporary resources, and marks the definition
-   synchronized.
+1. Validates publication metadata, including the encoded and logical size
+   limits.
+2. Rejects unsigned publications if signed nodes are required. For either
+   signed publication form, verifies the ECDSA-P256 signature over the
+   advertised SHA-256 digest against the currently trusted keys. See the
+   `RMFP v1.1 signed verification flow
+   <https://apx.readthedocs.io/en/latest/specifications/protocols/remotefile1_1.html#signed-file-verification-flow>`_.
+3. Reserves temporary memory and, for an eligible SHA-256 publication,
+   tries the :doc:`node definition cache <node_definition_cache>`. A
+   usable compiled or text entry skips ``FILE_OPEN`` and transfer entirely.
+4. If transfer is needed, reassembles the encoded bytes and, for compressed
+   definitions, decodes the completed buffer with a strict output bound and
+   requires the exact advertised logical size. See :doc:`../api/apx_compress`.
+5. On the transfer path, checks any advertised digest against the exact
+   logical bytes. For signed definitions, this binds the received bytes to
+   the signature already verified at publication. A mismatch rejects the
+   definition; it does not fall back to a cache entry.
+6. Restores a compatible compiled definition or parses and compiles logical
+   text, then attaches the node to its file manager, releases temporary
+   resources, and marks the definition synchronized.
 
 Compression and signing are independent. Signing authenticates definition
 content; it does not establish the identity of the sending client.
@@ -98,19 +109,23 @@ Exhaustion rejects a publication with ``APX_BUSY_ERROR``; excessive individual
 sizes use ``APX_FILE_TOO_LARGE_ERROR``. There is no waiting queue.
 
 Each admitted node holds a reservation against a server-wide counter
-protected by a dedicated mutex. Reservations are released after completion,
-rejection, revocation, or connection teardown. Receiver/parser growth buffers
-are included and released. Persistent node/signal storage and log queues are
-not included, so this is not a limit on total server memory. These are
-build-time overrides, not JSON settings.
+protected by a dedicated mutex. The reservation is taken before the cache
+lookup, even though a hit does not allocate a receive buffer or decoder state.
+Reservations are released after completion, rejection, revocation, or
+connection teardown. Receiver/parser growth buffers are included and released.
+Persistent node/signal storage and log queues are not included, so this is not
+a limit on total server memory. These are build-time overrides, not JSON
+settings.
 
 Monitoring and Logging
 ----------------------
 
-The receiver exposes only validated logical definitions to inspection and
-normal definition-file logging. Successful loading triggers a validated-node
-notification; failure triggers ``NODE_DEFINITION_REJECTED`` using metadata
-that remains available before deleting the incomplete node.
+When logical text is available, the receiver exposes only the validated
+definition to inspection and normal definition-file logging. A compiled
+cache hit can restore a node without its text; see
+:doc:`node_definition_cache`. Successful loading triggers a validated-node
+notification; failure triggers ``NODE_DEFINITION_REJECTED`` using metadata that
+remains available before deleting the incomplete node.
 
 Connection event listeners are copied while holding the listener mutex and
 invoked after releasing it. User callbacks must not run while an internal

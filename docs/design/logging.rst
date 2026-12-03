@@ -81,8 +81,10 @@ Definition Events
 Successful Definitions
 ~~~~~~~~~~~~~~~~~~~~~~
 
-Live and snapshot definition-file events contain validated logical APX text
-and its uncompressed size, regardless of transfer encoding.
+When logical APX text is available, live and snapshot definition-file events
+use that validated text and its uncompressed size, regardless of transfer
+encoding. A :doc:`compiled cache hit <node_definition_cache>` can restore a
+node without the text; there are then no definition bytes to record.
 
 Live events are deferred until definition validation, compilation, and
 file-manager attachment succeed, then emitted as ``FILE_PUBLISH``,

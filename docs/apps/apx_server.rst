@@ -131,7 +131,8 @@ Configuration Parameters
        definition transfer and decompression on unsigned SHA-256 hits and signature-verified signed hits), or ``2``
        (Level 2 compiled binary cache under ``<path>/bin/`` + companion Level 1 text cache — skips definition transfer,
        parsing, and VM compilation on unsigned SHA-256 hits and signature-verified signed hits, and skips parsing and
-       VM compilation post-transfer for ``DIGEST_NONE`` nodes).
+       VM compilation on post-transfer cache hits, including for ``DIGEST_NONE`` nodes). See
+       :doc:`../design/node_definition_cache` for lookup and fallback details.
    * - ``cache.path``
      - String
      - ``""``

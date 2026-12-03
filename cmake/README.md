@@ -14,6 +14,20 @@ This directory contains CMake helper modules, templates, and integration hooks f
   - For embedded/Yocto deployments requiring fully static binaries, configure with `-DBUILD_SHARED_LIBS=OFF` to build `apx_core` and extensions as static archives (`.a` / `.lib`) linked directly into `apx_server`.
   - On MSVC and during test builds (`UNIT_TEST=ON`), `BUILD_SHARED_LIBS` defaults to `OFF`.
 
+### Definition Compression
+
+`APX_COMPRESSION_BACKEND` selects one codec at configure time. It defaults to
+`miniz` for Windows targets and `zlib` for other targets. Override it with
+`-DAPX_COMPRESSION_BACKEND=zlib` or `-DAPX_COMPRESSION_BACKEND=miniz`. Both
+produce the same wire format; there is no runtime backend selection.
+
+* `zlib` requires an installed package discoverable by CMake's `FindZLIB`.
+* `miniz` prefers an installed CMake package. Otherwise, CMake FetchContent
+  uses a pinned upstream archive with a SHA-256 check (see
+  [CMakeLists.txt](../CMakeLists.txt) for the pin). For an offline build, use
+  a discoverable installed package or supply an unpacked source tree with
+  `-DFETCHCONTENT_SOURCE_DIR_MINIZ=/path/to/miniz`.
+
 ---
 
 ## 2. In-Tree Extension Configuration

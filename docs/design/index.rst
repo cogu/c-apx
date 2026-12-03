@@ -9,5 +9,6 @@ rationale. For using the public APIs, see :doc:`../guides/index`.
    :maxdepth: 2
 
    apx_server
+   node_definition_cache
    logging
    server_file_publication_and_routing

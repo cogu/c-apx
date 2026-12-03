@@ -1,9 +1,14 @@
 Compression (apx_compress)
 ==========================
 
-The ``apx_compress`` module provides internal compression and bounded decompression of zlib-wrapped
-DEFLATE streams (RFC 1950 / RFC 1951) for transferring APX node definitions. It supports pluggable
-backends (``zlib`` and ``miniz``) selected at build time via ``APX_COMPRESSION_BACKEND``.
+The ``apx_compress`` module provides internal compression and bounded
+decompression of zlib-wrapped DEFLATE streams for APX node definitions.
+``APX_COMPRESSION_BACKEND`` selects one backend at build time: ``miniz`` by
+default on Windows targets, ``zlib`` elsewhere. Both implement the same
+`RemoteFile v1.1 representation
+<https://apx.readthedocs.io/en/latest/specifications/protocols/remotefile1_1.html#compressed-definition-transfer>`_;
+the backend is not negotiated on the wire. See :doc:`../design/apx_server`
+for buffer ownership and receiver limits.
 
 API Reference
 -------------

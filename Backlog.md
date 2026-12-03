@@ -241,47 +241,7 @@ To eliminate heap allocation overhead and per-connection garbage-collector threa
 
 ## 14. Node Definition Cache (Text & Binary Form) (Completed)
 
-Implement disk-based caching similar to Python's `.py` / `.pyc` model to eliminate definition transfer overhead and bytecode compilation during ECU startup and wake-from-sleep.
-
-### Background & Motivation
-In automotive production systems, ECUs frequently wake from sleep and restart the APX network. Transferring `.apx` definition files over IPC/network on every wake-up consumes communication bandwidth, and compiling definitions using the APX IDL parser and VM compiler incurs significant CPU latency. Because node definitions only change during workshop software flashing or remote OTA updates, caching definitions locally yields near-instantaneous node initialization.
-
-The SHA-256 checksum in `rmf_file_info_t` enables zero-overhead, content-addressable cache lookups and automatic cache invalidation.
-
-### Cache Hierarchy & Resolution Order
-When a remote node publishes its `.apx` definition file with a valid SHA-256 digest:
-
-1. **Tier 1: Level 2 (Binary Bytecode) Cache Hit** (Fastest: zero network, zero compilation)
-   * Check for precompiled binary cache (`<cache_dir>/bin/<node_name>_<sha256>.apxc`).
-   * If valid: deserialize port instances, VM pack/unpack bytecode programs, port signatures, and init data directly into `apx_node_instance_t`.
-   * Set `*file_open_request = false` in `apx_node_manager_remote_file_published_notification`.
-   * In `server_connection.c`, transition definition data state directly to `APX_DATA_STATE_SYNCHRONIZED` and immediately open data exchange files (`.in` / `.out`).
-2. **Tier 2: Level 1 (Text Definition) Cache Hit** (Zero network, local compilation)
-   * If binary cache misses or is invalid, check `<cache_dir>/text/<node_name>_<sha256>.apx`.
-   * If found: read `.apx` text from disk (`*file_open_request = false`), parse and compile into `apx_node_instance_t`.
-   * Write compiled output to Level 2 binary cache for subsequent boots.
-3. **Tier 3: Cache Miss** (Cold boot / First run / OTA update / Missing digest)
-   * If both caches miss or no digest was provided, set `*file_open_request = true`.
-   * Transfer definition over the wire $\to$ save raw text to Level 1 $\to$ compile $\to$ save binary to Level 2.
-
-### Interaction with Cryptographically Signed Nodes (RMFP 1.1)
-* **Mandatory File Transfer for Signature Verification**:
-  Because `RMF_CMD_PUBLISH_SIGNED_FILE` only transmits the public signature and not an independent digest, the server must never bypass file download for signed nodes (`*file_open_request = true`). The server must receive the actual definition bytes over the wire to cryptographically verify them against trusted public keys via `apx_server_verify_node_signature()`. Skipping file transfer based solely on a replayed public signature would allow unauthorized clients to spoof node identities.
-* **Compilation Caching Still Active**:
-  Once the received definition is cryptographically verified against the public keys, the server computes its SHA-256 and checks the Level 2 binary cache (`.apxc`). If present, IDL parsing and VM bytecode compilation are completely bypassed, eliminating CPU overhead on startup while preserving full cryptographic integrity.
-
-### Level 2 Binary Format (`.apxc`) Specification
-* **Magic & Header**: 4-byte magic (`\0APX`), binary format version, compiler/VM bytecode version, node definition SHA-256 digest, and node name.
-* **Port Descriptors**:
-  * Port IDs, names, directions, and data offsets/sizes.
-  * Serialized pack and unpack bytecode programs (`apx_program_t`).
-  * Port signature strings/hashes (required for server port routing and matching).
-* **Port Init Data**: Pre-serialized binary buffer for provide and require initial port values.
-
-### Reliability & Embedded Considerations
-* **Atomic Cache Writes**: Write new cache files to a temporary file (`.tmp`) and atomically `rename()` to prevent partial or corrupted cache files on sudden power loss.
-* **Resilient Fallback**: Corrupted or version-mismatched binary cache files transparently fall back to Level 1 or wire download without failing node connection.
-* **Pre-Warming**: Offline tools or OTA post-install scripts can pre-populate `.apxc` cache files during vehicle software installation.
+Added optional on-disk caching for logical `.apx` text (Level 1) and compiled `.apxc` definitions (Level 2). A usable pre-transfer hit skips definition transfer; a compiled hit also skips parsing and compilation. Signed publications are eligible only after signature verification (item 25). See the [server node definition cache design](docs/design/node_definition_cache.rst).
 
 ## 15. Unknown Configuration Key Warnings (Completed)
 
@@ -305,13 +265,13 @@ Prevent misspelled or unrecognized JSON configuration keys from being silently i
 
 **Depends on:** [Item 20: Compression Backend and CMake Integration](#20-compression-backend-and-cmake-integration-completed).
 
-Detailed requirements, protocol rationale, compatibility rules, and acceptance tests are in the [compressed definition transfer design proposal](design/compressed_definition_transfer_spec.md). Wire layouts are specified in [RemoteFile v1.1](../apx/specifications/protocols/remotefile1_1.md#compressed-definition-transfer).
+See the [server definition-loading design](docs/design/apx_server.rst) for the C implementation and [RemoteFile v1.1](https://apx.readthedocs.io/en/latest/specifications/protocols/remotefile1_1.html#compressed-definition-transfer) for the wire contract.
 
 * Support unsigned and signed definitions using zlib-wrapped DEFLATE (RFC 1950 / RFC 1951). Preserve every RMFP 1.0 opcode and the legacy unsigned/uncompressed publication at ID 3.
 * Clean up the RemoteFile implementation layer to match the revised RMFP 1.1 allocation: keep header acceptance at 20, group signed/compressed publication at 21-23, and move stream control to 24-27. Remove obsolete `RMF_CMD_CONNECTION_CREATE`, `RMF_CMD_CONNECTION_REVOKE`, `RMF_CMD_PUBLISH_REMOTE_FILE_MSG`, and `RMF_CMD_PUBLISH_SIGNED_REMOTE_FILE_MSG` definitions and unused helpers/tests. Align encoders/decoders, dispatch, and wire-format fixtures; retain independent application event IDs unchanged.
 * Add an explicit definition-compression setting to the C client API, accepting a separate enable/disable choice and level `-1` (backend default) or `0` through `9`. Add an argument-free `--compressed` flag to `apx-node`, selecting the backend default (currently level 6). Uncompressed publication remains the default; level 0 still produces a zlib stream. Honor the application's choice without size heuristics, automatic representation selection, or fallback. A future CLI `--compression-level=<level>` is not required for this item.
 * Keep the original logical definition for parsing, inspection, hashing, and signing, and prepare a separate compressed transfer buffer before publication. Compression applies only to APX definition files; signal data, initial values, and port-count data remain uncompressed.
-* Bound and validate decompression before parsing; verify signatures and optional digests over the exact uncompressed definition bytes. With item 14's optional cache, either unsigned publication may skip transfer on an advertised SHA-256 cache hit; either signed publication must transfer and verify before reusing compiled content. Compression itself does not require caching.
+* Bound and validate decompression before parsing. With item 14's optional cache, a valid advertised SHA-256 cache hit can skip transfer for plain or compressed definitions. Signed publications must pass pre-transfer signature verification (item 25); on a miss, the server verifies the received logical bytes against the signed digest. Compression itself does not require caching.
 * Use item 20's internal compression/decompression API without library-specific calls in the RemoteFile layer. Dynamic C clients compress definitions before publication; receivers use bounded decompression. The wire format remains independent of the selected backend.
 * Normalize successful monitor/log definition events to validated uncompressed text and logical sizes, consistently in live capture and snapshots. Emit `NODE_DEFINITION_REJECTED` for failed plain or compressed attempts, preserving connection identity, encoding, advertised sizes, failure stage, detected error, and intended NACK code. Keep real RemoteFile address ranges and sizes encoded. See the [event-stream contract](design/event_streaming_and_apxlog_spec.md#661-node_definition_rejected).
 
@@ -405,6 +365,8 @@ The JSON configuration setting `"max-num-events"` and the compile-time macro `AP
 
 **Status:** Completed. Provide the codec and build infrastructure required by [item 16](#16-compressed-transfer-of-apx-node-definitions-signed-and-unsigned-completed), independently of RemoteFile, signing, or caching.
 
+See [Definition Compression](cmake/README.md#definition-compression) for backend selection and offline builds.
+
 * **Internal API:** Support both compression and bounded decompression of one zlib-wrapped DEFLATE stream (RFC 1950 / RFC 1951), without preset dictionaries. Dynamic C clients need compression; servers receiving definitions need decompression. Define explicit buffer ownership, output sizes, and repository-standard error reporting. Keep library-specific includes, calls, and preprocessor selection inside the compression module.
 * **Backend Selection:** Add one CMake cache string, `APX_COMPRESSION_BACKEND`, accepting `zlib` or `miniz`. Default to zlib for Linux targets and miniz for Windows targets, with explicit overrides on either platform. Compile and link exactly one backend; reject invalid selections or unavailable dependencies rather than silently switching libraries. Keep backend compile definitions target-private.
 * **Dependency Acquisition:** Use `find_package(ZLIB REQUIRED)` and `ZLIB::ZLIB` for zlib. Prefer an installed miniz CMake package; otherwise use `FetchContent` with a pinned upstream `richgel999/miniz` release archive and verified SHA-256. Build with the selected toolchain and disable unrelated dependency examples/tests. Do not introduce a Git submodule or require vcpkg.
@@ -487,13 +449,13 @@ Logical-definition capture and structured rejection events are owned by item 16.
 ## 25. Include SHA-256 Digest in Signed Definition Publication Commands (RMFP 1.1) (Completed)
 
 * **Status:** Completed. `RMF_CMD_PUBLISH_SIGNED_FILE` (`21`) and `RMF_CMD_PUBLISH_SIGNED_COMPRESSED_FILE` (`23`) now carry `DigestData[32]` before `SignatureData[64]` in both `../apx/specifications/protocols/remotefile1_1.md` and `c-apx`, enabling pre-transfer ECDSA verification, immediate rejection of invalid/revoked signatures, zero-transfer L1/L2 cache hits for signed nodes, and post-transfer SHA-256 payload binding on cache misses.
-* **Motivation:** Currently `RMF_CMD_PUBLISH_SIGNED_FILE` (`21`) and `RMF_CMD_PUBLISH_SIGNED_COMPRESSED_FILE` (`23`) carry only the 64-byte ECDSA P-256 signature without the 32-byte SHA-256 digest of the logical uncompressed definition. Because ECDSA verification checks the signature over `SHA-256(uncompressed_apx)`, omitting the digest forces signed nodes to re-transfer their full `.apx` definition on every reconnect even when the server already has the file cached.
+* **Motivation:** Earlier drafts of signed publication carried only the ECDSA P-256 signature. Without the logical definition digest, the server had to receive the definition before it could verify the signature.
 * **Protocol & Specification Changes (`../apx/specifications/protocols/remotefile1_1.md`):**
   * Extend `RMF_CMD_PUBLISH_SIGNED_FILE` (`21`) and `RMF_CMD_PUBLISH_SIGNED_COMPRESSED_FILE` (`23`) to carry `DigestData` (`UINT8[32]`, SHA-256 of the logical uncompressed definition) alongside `SignatureType` and `SignatureData[64]`.
   * Update the "Definition Cache Interaction" and "Signed File Verification Flow" sections of `remotefile1_1.md` to allow pre-transfer signature verification and zero-transfer cache hits for signed nodes.
 * **Server Verification & Cache Flow (`c-apx`):**
   * On receiving a signed publication, verify `ECDSA_Verify(trusted_pubkey, advertised_sha256, signature)` immediately against configured `trusted_keys` **before** opening the file or allocating transfer buffers (rejecting invalid/untrusted signatures immediately with `APX_SIGNATURE_VERIFICATION_ERROR`).
-  * If verified and server caching is enabled, look up the matching entry by `(node_name, advertised_sha256)`, verify `size == logical_size` and `SHA-256(cached_bytes) == advertised_sha256`, and skip `FILE_OPEN` on a hit.
+  * If verified and server caching is enabled, look up the matching entry by `(node_name, advertised_sha256)`, check logical size and entry integrity as described in the [cache design](docs/design/node_definition_cache.rst), and skip `FILE_OPEN` on a hit.
   * On a cache miss, open and transfer (and decompress if compressed), verify `SHA-256(received_bytes) == advertised_sha256` (binding the transferred payload to the already-verified signature), compile, and store in cache.
 * **Client & Tests:**
   * Update `rmf_encode_publish_signed_file_cmd`, `rmf_decode_publish_signed_file_cmd`, `rmf_encode_publish_signed_compressed_file_cmd`, and `rmf_decode_publish_signed_compressed_file_cmd` in `apx_core/src/remotefile.c` (clients already compute SHA-256 in `create_definition_file_info()`).
