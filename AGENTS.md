@@ -73,6 +73,8 @@ c-apx/
 
 The official APX documentation and normative specification repository (`apx`) is checked out as a sibling directory at `../apx` relative to the `c-apx` workspace root:
 
+Use the sibling checkout to read the specification source. When linking to APX from `c-apx` documentation, use the published [APX Documentation](https://apx.readthedocs.io/en/latest/) URLs instead of relative paths into `../apx`. For example, link to [RemoteFile v1.1 (Unreleased)](https://apx.readthedocs.io/en/latest/specifications/protocols/remotefile1_1.html), adding a section anchor when referring to a specific rule.
+
 * **Specification Index**: `../apx/specifications/specifications.md`
 * **Interface Definition Language (IDL)**: `../apx/specifications/idl/`
   * `idl.md` (Overview)
