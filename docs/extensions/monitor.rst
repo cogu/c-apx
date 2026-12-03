@@ -4,10 +4,9 @@ Server Monitor Extension
 The ``monitor-extension`` provides dedicated diagnostic, introspection, and live streaming capabilities within the APX server daemon. It powers the :doc:`../apps/apx_mon` CLI tool by exposing an interactive diagnostic endpoint and event notification stream over RemoteFile v1.1 stream files (``FileStream``).
 
 Definition inspection returns validated logical APX text, never an incomplete
-or unverified compressed transfer buffer. Live and snapshot ``server.log``
-definition events use the same uncompressed bytes and logical sizes.
-``NODE_DEFINITION_REJECTED`` provides encoding and failure metadata without
-requiring logging-side decompression; see :doc:`../apps/apx_log`.
+or unverified compressed transfer buffer. See :doc:`../design/monitor` for
+session and diagnostic protocol details and :doc:`../design/logging` for
+``server.log`` events, including definition rejection.
 
 Configuration Key
 -----------------
@@ -51,7 +50,8 @@ Configuration Parameters
    * - ``bind-address``
      - String
      - *None*
-     - Local network interface address to bind the TCP listener to (e.g. ``"127.0.0.1"``).
+     - Local address for the plain TCP listener (e.g. ``"127.0.0.1"``).
+       This setting does not apply to the TLS listener.
    * - ``tls``
      - Object
      - *None*
@@ -60,7 +60,8 @@ Configuration Parameters
 TLS Configuration Parameters
 ----------------------------
 
-When the ``tls`` object is configured, diagnostic connections require TLS encryption:
+Configure both a server certificate and key in ``tls`` to enable TLS on the
+diagnostic TCP listener. The UNIX-domain listener is not affected.
 
 .. list-table::
    :header-rows: 1
@@ -90,4 +91,7 @@ When the ``tls`` object is configured, diagnostic connections require TLS encryp
 Usage
 -----
 
-The monitor extension observes server lifecycle hooks without blocking signal routing performance. When idle, zero state tracking overhead is incurred. Diagnostic clients such as :doc:`../apps/apx_mon` can query active connections, list registered nodes and routes, fetch node definitions, and subscribe to real-time signal change notifications.
+Diagnostic clients such as :doc:`../apps/apx_mon` can query active connections,
+list registered nodes and routes, fetch node definitions, and subscribe to
+port value notifications. Logging is activated separately by opening
+``server.log`` with :doc:`../apps/apx_log`.

@@ -11,5 +11,6 @@ rationale. For using the public APIs, see :doc:`../guides/index`.
    apx_server
    node_definition_cache
    file_manager
+   monitor
    logging
    server_file_publication_and_routing

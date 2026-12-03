@@ -6,23 +6,11 @@ apx-mon
 Architecture & How It Works
 ---------------------------
 
-``apx-mon`` interacts with ``apx-server`` via a dedicated, secure diagnostic session:
-
-1. **Dedicated Diagnostic Endpoint**:
-   Rather than connecting through the operational signal port (default ``5000``), ``apx-mon`` connects to the dedicated diagnostic listener hosted by ``monitor-extension`` (UNIX domain socket ``/tmp/apx.socket`` or TCP port ``5080``, with optional mutual TLS).
-
-2. **RemoteFile v1.1 Stream Files**:
-   The diagnostic protocol is layered entirely on RemoteFile v1.1 Stream Files (``FileStream``), avoiding custom socket framing:
-
-   * **``apx.diag.v1.request``**: Published by ``apx-mon`` to transmit diagnostic requests to the server.
-   * **``apx.diag.v1.response``**: Published by the server to return query results and command acknowledgments.
-   * **``apx.diag.v1.notify``**: Published by the server for asynchronous port value notifications and invalidation events.
-
-3. **Multiplexed Requests and Zero Idle Overhead**:
-   Requests and responses carry 32-bit correlation IDs (``request_id``), allowing requests to be matched deterministically. The server maintains zero shadow copies or duplicate caches while idle; queries take immediate, read-only snapshots directly from internal server structures.
-
-4. **Dynamic Node Definition Transfer**:
-   When requesting node definitions with ``get-apx``, the server dynamically provisions a temporary APX file (``<NodeName>.apx``) and streams it directly across the RemoteFile channel.
+``apx-mon`` connects to the dedicated monitor listener, not the operational
+signal port. Requests, responses, and live notifications use separate
+RemoteFile v1.1 streams. Commands such as ``get-apx`` and ``dump`` fetch
+copies through temporary fixed files. See :doc:`../design/monitor` for the
+channel and message formats.
 
 Routing command handlers own the query-result arrays and coordinate fetching,
 sorting, and cleanup. Separate helpers handle JSON serialization, node-label

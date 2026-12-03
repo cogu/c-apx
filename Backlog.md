@@ -1,11 +1,7 @@
 # c-apx Backlog
 
 > [!NOTE]
-> Detailed design specifications for diagnostics, event streaming, replay, transport security, and routing policies are maintained under [`design/`](design/):
-> * [diagnostics_and_logging_architecture.md](design/diagnostics_and_logging_architecture.md): Overall architecture and RemoteFile Stream File model.
-> * [securing_monitor_extension.md](design/securing_monitor_extension.md): Dedicated diagnostic transport (port 5080) and mTLS security.
-> * [event_streaming_and_apxlog_spec.md](design/event_streaming_and_apxlog_spec.md): `server.log` wire framing, `.apxlog` format, and `apx-log` CLI tool.
-> * [apxmon_diagnostics_spec.md](design/apxmon_diagnostics_spec.md): Diagnostic query-response protocol and `apx-mon` CLI tool.
+> Current implementation designs are maintained under [Internal Design](docs/design/index.rst).
 
 ---
 
@@ -22,11 +18,11 @@ These are the items left to implement for c-apx v0.4.0.
 
 ## 2. Event Streaming Protocol & .apxlog Binary Container (apx-log) (Completed)
 
-* Detailed architecture and wire specifications defined in [event_streaming_and_apxlog_spec.md](design/event_streaming_and_apxlog_spec.md) and [diagnostics_and_logging_architecture.md](design/diagnostics_and_logging_architecture.md).
+* See the [event logging design](docs/design/logging.rst) for the `server.log` event format and `.apxlog` container.
 * [x] **RemoteFile Stream Delivery (`server.log`):**
   * Deliver event stream via virtual stream file `server.log` (RemoteFile type `FileStream` / `RMF_FILE_TYPE_STREAM`), avoiding modifications to low-level RemoteFile wire opcodes.
-  * Server announces logging capability on port `5080` / UNIX socket by publishing `server.log`; recorder client subscribes by opening the stream.
-  * Circular ring buffer in `apx_monitor_extension` with drop-counter record (`APX_LOG_EVENT_EVENTS_DROPPED`) on buffer overflow to guarantee zero real-time bus degradation.
+  * Server announces logging capability on the configured monitor endpoint by publishing `server.log`; a recorder subscribes by opening the stream.
+  * A bounded ring buffer in `apx_monitor_extension` accounts for overflow with `EVENTS_DROPPED` records.
 * [x] **High-Precision Cross-Platform Timestamps:**
   * Portable `apx_get_unix_time_ns()` and `apx_get_monotonic_time_ns()` in `apx_core` / `apx/util.h` returning nanoseconds.
 * [x] **Self-Contained Snapshots & `.apxlog` Binary Format:**
@@ -58,14 +54,10 @@ These are the items left to implement for c-apx v0.4.0.
 
 ## 4. RemoteFile Stream File Protocol Implementation (`apx_core`) (Completed)
 
-Detailed protocol specification and state machine definitions are formalized in the normative RemoteFile v1.1 specification (`remotefile1_1.md`).
+See [RemoteFile v1.1 FileStream](https://apx.readthedocs.io/en/latest/specifications/protocols/remotefile1_1.html#stream-files-filestream) for the protocol, command assignments, and state machine.
 
 * [x] **Protocol Commands & Wire Encoders/Decoders (`remotefile.h` / `remotefile.c`):**
-  * Implement encoding and decoding for RemoteFile v1.1 stream commands:
-    * `RMF_CMD_STREAM_OPEN` (opcode `25u`, 16 bytes): `StartAddress`, `MaxBlockSize`, `WindowBlocks`, `Flags`.
-    * `RMF_CMD_STREAM_OPEN_RSP` (opcode `26u`, 20 bytes): `StartAddress`, `Status`, `BlockSize`, `WindowBlocks`, `Flags`.
-    * `RMF_CMD_STREAM_WINDOW_UPDATE` (opcode `27u`, 16 bytes): `StartAddress`, `ConsumedBlockCount` (uint64_t).
-    * `RMF_CMD_STREAM_ABORT` (opcode `28u`, 12 bytes): `StartAddress`, `Status`.
+  * Implement encoding and decoding for the stream open, open response, window update, and abort commands.
   * Add unit tests in `testsuite_remotefile.c` covering serialization and deserialization edge cases.
 * [x] **Stream Lifecycle & Negotiation (`file_manager.c` / `file_manager_worker.c`):**
   * Support `RMF_FILE_TYPE_STREAM` in file manager registration and publication.
@@ -94,7 +86,7 @@ Detailed protocol specification and state machine definitions are formalized in 
     * `on_file_published` $\to$ emit `EVENT_FILE_PUBLISH`.
     * `on_file_revoked` $\to$ emit `EVENT_FILE_REVOKE`.
     * `on_file_written` $\to$ emit `EVENT_FILE_WRITE` with exact timestamp, address, and payload bytes.
-  * Fast-path gating (`num_active_log_streams == 0`) ensures zero overhead on the operational bus when no monitor sessions are subscribed.
+  * Gate live event capture on active log streams.
 * [x] **Circular Ring Buffer & Drop-Count Accounting:**
   * Implement a bounded circular ring buffer with drop tracking to isolate the server real-time signal routing thread from the logging transport.
   * When buffer capacity is exceeded, drop incoming events and enqueue an `EVENT_EVENTS_DROPPED` record with drop counts and sequence intervals upon recovery.
@@ -109,38 +101,11 @@ Detailed protocol specification and state machine definitions are formalized in 
 
 ## 6. APX Diagnostic Protocol & `apx-mon` CLI Application (Retires `apx_info`) (Completed)
 
-* Detailed protocol and CLI design defined in [apxmon_diagnostics_spec.md](design/apxmon_diagnostics_spec.md) and [diagnostics_and_logging_architecture.md](design/diagnostics_and_logging_architecture.md).
-* [x] **Retire `apx_info` Prototype & Reconcile Client Abstractions:**
-  * Retire throwaway prototype `app/apx_info`.
-  * Resolve and reconcile client monitor connection abstractions (`client_monitor_connection.c` / `monitor_socket_client_connection.c`).
-* [x] **Bidirectional Diagnostic Streams:**
-  * Client publishes `client.request` (`FileStream`); server opens it.
-  * Server publishes `server.response` (`FileStream`); client opens it.
-  * Multiplexed via 32-bit `request_id` in uniform 16-byte diagnostic header.
-* [x] **Server-Side Query Dispatcher (`apx_monitor_extension`):**
-  * `APX_DIAG_CMD_GET_SERVER_INFO`: Version, uptime, active connection and node counts.
-  * `APX_DIAG_CMD_GET_CLIENTS` / `APX_DIAG_CMD_GET_NODES`: Detailed connection tables and registered nodes.
-  * `APX_DIAG_CMD_GET_NODE_DEF`: Fetches complete `.apx` IDL text on demand.
-  * `APX_DIAG_CMD_GET_ROUTING_TABLE`: Full port routing map (Provide Node:Port $\to$ Require Node:Port).
-  * `APX_DIAG_CMD_GET_UNCONNECTED_PORTS`: Detects dangling require ports without providers and unconsumed provide ports.
-  * `APX_DIAG_CMD_WATCH_PORT` / `APX_DIAG_NOTIF_PORT_UPDATE`: Live signal tapping with asynchronous updates.
-* [x] **`apx-mon` CLI Application (`app/apx_mon`):**
-  * Subcommands: `info`, `clients`, `nodes`, `routing [--unconnected]`, `get-apx <node>`, `dump <node>`, `watch <node:port>`, and interactive `top`.
-  * Supports aligned formatted ASCII table output and machine-readable `--json` output.
+Replaced `apx_info` with `apx-mon`, using versioned RemoteFile streams for queries and notifications. See the [monitor design](docs/design/monitor.rst) and [CLI reference](docs/apps/apx_mon.rst).
 
 ## 7. Dedicated Diagnostic Transport & TLS Security for Server Monitor (Completed)
 
-* Detailed architecture and design defined in [securing_monitor_extension.md](design/securing_monitor_extension.md).
-* [x] **Dedicated Listener Integration (`apx_monitor_extension`):**
-  * Decouple monitor connections from `apx_socket_extension` so the monitor extension manages its own dedicated `msocket_server_t`.
-  * Support listening on a dedicated UNIX domain socket (e.g. `/run/apx/apx_monitor.socket`) and/or dedicated TCP port (default: 5080, following the convention where `apx-server@5000+N` maps to diagnostic port `5080+N`) configured via `server.json`.
-  * Automatically instantiate accepted connections directly as `APX_CONNECTION_TYPE_MONITOR` and publish `server.log` and `server.response`.
-* [x] **Mbed TLS Transport Security (mTLS / PSK):**
-  * Integrate `msocket_tls_config_t` into `apx_server_monitor_t` to support TLS on the diagnostic TCP port.
-  * Enforce Mutual TLS (`require-client-cert: true`) so only authorized diagnostic clients possessing a valid client certificate can connect.
-  * Verify client certificate Subject / Common Name to prevent standard node certificates from connecting to the monitor endpoint.
-* [x] **Client Tooling Connection Support:**
-  * Add TLS connection arguments (`--tls`, `--ca-cert`, `--client-cert`, `--client-key`) and default port/socket (`5080` / `/run/apx/apx_monitor.socket`) to `apx-mon` and `apx-log`.
+Added a dedicated diagnostic listener with configurable UNIX-domain and TCP endpoints and optional TLS/mTLS on TCP. See the [monitor extension configuration](docs/extensions/monitor.rst).
 
 ## 8. Implement Worker Command Stubs (`file_manager_worker.c`) (Completed)
 
@@ -225,7 +190,7 @@ See the [server definition-loading design](docs/design/apx_server.rst) for the C
 * Keep the original logical definition for parsing, inspection, hashing, and signing, and prepare a separate compressed transfer buffer before publication. Compression applies only to APX definition files; signal data, initial values, and port-count data remain uncompressed.
 * Bound and validate decompression before parsing. With item 14's optional cache, a valid advertised SHA-256 cache hit can skip transfer for plain or compressed definitions. Signed publications must pass pre-transfer signature verification (item 25); on a miss, the server verifies the received logical bytes against the signed digest. Compression itself does not require caching.
 * Use item 20's internal compression/decompression API without library-specific calls in the RemoteFile layer. Dynamic C clients compress definitions before publication; receivers use bounded decompression. The wire format remains independent of the selected backend.
-* Normalize successful monitor/log definition events to validated uncompressed text and logical sizes, consistently in live capture and snapshots. Emit `NODE_DEFINITION_REJECTED` for failed plain or compressed attempts, preserving connection identity, encoding, advertised sizes, failure stage, detected error, and intended NACK code. Keep real RemoteFile address ranges and sizes encoded. See the [event-stream contract](design/event_streaming_and_apxlog_spec.md#661-node_definition_rejected).
+* Normalize successful monitor/log definition events to validated uncompressed text and logical sizes, consistently in live capture and snapshots. Emit `NODE_DEFINITION_REJECTED` for failed plain or compressed attempts, preserving connection identity, encoding, advertised sizes, failure stage, detected error, and intended NACK code. Keep real RemoteFile address ranges and sizes encoded. See [definition events](docs/design/logging.rst#logging-definition-events).
 
 **Acceptance criteria:** Tests cover opcode cleanup and renumbering with unique RMFP 1.1 IDs and unchanged RMFP 1.0 IDs, signed/unsigned and compressed/uncompressed C client/server operation, explicit API and `--compressed` selection with the existing uncompressed default, fragmented transfers, malformed input, resource limits, cleanup, unchanged signature policy, and the definition/logging contract. Sender tests cover every API level (`-1` and `0` through `9`), actual CLI publication metadata/payloads, signed-node admission, small definitions that grow under compression, and ordinary signal-data behavior with either definition representation.
 
@@ -466,17 +431,19 @@ These specification conformance and protocol features are deferred until after `
 
 ## 1. Event Stream Playback Engine (`apx-log replay`)
 
-* Implemented during the v0.7.x phase as companion tooling for GUI log viewers and analyzers.
-* Detailed requirements defined in [event_streaming_and_apxlog_spec.md](design/event_streaming_and_apxlog_spec.md) (Section 11) and [diagnostics_and_logging_architecture.md](design/diagnostics_and_logging_architecture.md) (Section 2.2).
+* Planned for the v0.7.x development phase as companion tooling for GUI log viewers and analyzers. The current [event logging design](docs/design/logging.rst) describes the capture format, not playback.
 * **Playback Functionality:**
   * Connects to the operational APX endpoint (port `5000` / standard UNIX socket) as a standard multi-node client.
-  * Reconstructs initial node definitions and data files from the `.apxlog` snapshot (`STREAM_BEGIN` through `SNAPSHOT_END`).
-  * Replays recorded `.out` signal writes based on monotonic `timestamp_ns` timing deltas:
+  * Processes the `.apxlog` snapshot through `SNAPSHOT_END`, reconstructs node definitions and data files, and applies include/exclude filters before publishing simulated nodes through the normal APX file APIs.
+  * Replays recorded `.out` signal writes for selected nodes; recorded `.in` values are observations, not provider inputs. Ignores lifecycle events belonging only to excluded nodes.
+  * Uses monotonic `timestamp_ns` timing deltas, with sequence order breaking timestamp ties:
     `target = playback_start + (event_time - first_replayed_time) / rate`
+  * Reports `EVENTS_DROPPED`, unexplained sequence gaps, missing definitions, and writes to unknown files; does not present an incomplete capture as lossless.
   * Playback controls:
     * `--rate <float>`: Time scaling (e.g. `1.0` real-time, `2.0` 2x speed, `0.5` half speed).
     * `--loop`: Loop playback indefinitely.
     * `--exclude-node <name>` / `--include-nodes <names>`: Node filtering to simulate surrounding vehicle bus nodes while running real ECU node under test.
+    * Consider an interactive single-step mode for inspecting individual events or time steps.
 
 ## 2. Shared Library Symbol Visibility and Windows DLL Export
 
