@@ -136,6 +136,8 @@ Lists each attached APX node along with its port statistics:
    1        EngineController     8              2
    2        DashboardNode        0              6
 
+.. _apx-mon-routing:
+
 routing
 ~~~~~~~
 

@@ -133,6 +133,51 @@ Connect Sequence Diagram
 
 .. uml:: diagrams/server_connect_publication_and_routing.puml
 
+.. _provider-arbitration:
+
+Provider Arbitration
+--------------------
+
+The `APX session design
+<https://apx.readthedocs.io/en/latest/design/session.html#how-ports-are-matched>`_
+explains port matching. Choosing a winner among matching providers is a
+``c-apx`` server policy, not a RemoteFile protocol rule.
+
+The signature map keeps providers in registration order and tracks a single
+preferred provider per signature. Only that provider has connectors to the
+matching require ports. It can fan out to multiple requesters, but each
+requester has at most one source, so competing providers cannot drive the
+same input. The require-port count reflects whether a route exists, not how
+many candidates are registered.
+
+* With ``first`` (the default), a newly registered provider stays in standby
+  if a provider is already active. When the active provider leaves, the
+  oldest remaining eligible provider takes over.
+* With ``last``, a newly registered provider takes over from the current
+  provider. When the active provider leaves, the newest remaining eligible
+  provider takes over.
+
+Registration happens after initial provide data is received. A standby
+provider (shown as *shadowed*) keeps its ``.out`` file synchronized: writes
+update the server's copy but are not forwarded. Promotion connects the
+requesters to the new provider and copies its current value into their
+``.in`` buffers without waiting for another write. Removing a standby
+provider does not change the active route.
+
+The server selects the provider and records connector changes under the
+global lock. During connection teardown, it marks all nodes on the departing
+connection as closing before removing them from the map, so none can be
+selected as a replacement. After releasing the global lock, it processes old
+connector removals before adding replacement connectors. These steps use the
+per-node routing batches described below, not one atomic batch spanning all
+affected connections.
+
+The server reports a switch between providers to event listeners. The text
+log reports the change, and the structured event stream records it as
+``PROVIDER_CHANGE``; see :doc:`logging`. For configuration and inspection,
+see :ref:`the server configuration <server-multiple-provider-policy>` and
+:ref:`the apx-mon routing command <apx-mon-routing>`.
+
 Routing Batching and Range-List Coalescing
 ------------------------------------------
 
@@ -204,17 +249,19 @@ When a client disconnects (socket closed, process terminated, or network timeout
 cleans up routing tables and notifies surviving peers:
 
 1. The server marks the departing session disconnected and invokes ``detach_all_nodes()``.
-2. All surviving peer nodes affected by departing connectors enter an explicit routing batch (``begin_batch``).
-3. The routing engine tears down port connectors:
-   * Require connection counts on surviving nodes are decremented.
-   * Provide connection counts on surviving nodes are decremented.
-   * If require ports have configured initial values, signal buffers are reset.
-4. All modifications are captured in the surviving nodes' range lists.
-5. The server completes the batch (``end_batch``), flushing decremented counts and reset data to
-   surviving clients in coalesced, bulk transfers.
+2. The signature map removes the departing ports and records connector changes and any provider failover.
+3. After the global lock is released, the routing engine removes old connectors and updates
+   the surviving nodes' connection counts. If there is a replacement, it installs the new
+   connectors and routes the replacement's current values. With no replacement, the require
+   count becomes zero; disconnect alone does not reset the input buffer.
+4. The per-node batches flush changed counts and any replacement data to surviving clients
+   with open files in coalesced writes.
 
 Disconnect Sequence Diagram
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+This example shows a surviving requester losing its provider without a
+replacement.
 
 .. uml:: diagrams/server_disconnect_routing.puml
 

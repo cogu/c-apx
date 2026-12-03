@@ -6,7 +6,6 @@
 > * [securing_monitor_extension.md](design/securing_monitor_extension.md): Dedicated diagnostic transport (port 5080) and mTLS security.
 > * [event_streaming_and_apxlog_spec.md](design/event_streaming_and_apxlog_spec.md): `server.log` wire framing, `.apxlog` format, and `apx-log` CLI tool.
 > * [apxmon_diagnostics_spec.md](design/apxmon_diagnostics_spec.md): Diagnostic query-response protocol and `apx-mon` CLI tool.
-> * [multiple_providers_policy_spec.md](design/multiple_providers_policy_spec.md): Multiple port providers arbitration policy (`"first"` vs. `"last"`), provider state machine, and observability.
 
 ---
 
@@ -190,30 +189,7 @@ Replaced the separate allocator with worker-owned storage for copied local-file 
 
 ## 13. Support Multiple Providers per Require Port (`multiple-provider-policy`) (Completed)
 
-**Status**: Completed
-
-* Detailed architecture, arbitration state machine, and observability specifications defined in [multiple_providers_policy_spec.md](design/multiple_providers_policy_spec.md).
-* **Configurable Provider Arbitration Policy (`server.json` / `server_cfg.c` / `server.c`):**
-  * Support `"multiple-provider-policy": "first" | "last"` (with alias `"multiple_provider_policy"`, default: `"first"`) in the `"apx-server"` section of `server.json`.
-  * `"first"` policy (Production default): The oldest connected provider (`adt_list_first(&entry->provide_ports)`) wins and retains ownership. Newer providers attach to `entry->provide_ports` as shadowed without disturbing active routing. If the active provider disconnects, the next oldest provider in the list becomes active.
-  * `"last"` policy (`v0.2.8` / Debug override mode): The newest connected provider (`adt_list_last(&entry->provide_ports)`) immediately takes over from the previous active provider (which becomes shadowed). If the active provider disconnects, the preceding provider at the tail of `entry->provide_ports` becomes active.
-* **Single Active Provider Invariant & Provider Queue (`port_signature_map.c` / `port_signature_map_entry.c`):**
-  * Maintain all connected providers for a port signature in chronological order in `entry->provide_ports` (`adt_list_t`), with `entry->preferred_provider` tracking the single active winner.
-  * Ensure only `entry->preferred_provider` holds require port references in its `node_instance->connector_table` so shadowed providers never contend with the active provider on `.out` writes.
-  * Fix `notify_provide_ports_about_require_port_change()` so newly connecting/disconnecting require ports only bind to `entry->preferred_provider` rather than all `entry->provide_ports`.
-* **Two-Phase Lock-Free Takeover & Disconnect Switch (`server.c` / `server_connection.c` / `node_instance.c`):**
-  * On `"last"` policy takeover in `apx_server_insert_node_instance()`: disconnect the replaced `old_preferred` provider (`ProvidePortCount = 0`), connect `new_preferred`, and route its current `.out` value to all require ports outside `server->global_lock`.
-  * On active provider disconnect in `detach_all_nodes()`: detach all nodes belonging to the closing connection first, select the next surviving provider (`new_preferred`) according to the active policy, and route `new_preferred`'s current `.out` value to surviving require ports outside `server->global_lock`.
-  * Complete the `entry->count < -1` loop in `apx_node_instance_handle_require_ports_disconnected()` (`node_instance.c`).
-* **Observability (`apx_text_log_extension`, `apx-log`, `apx-mon`):**
-  * Emit a server event (`provider_changed`) whenever a port's active provider changes due to takeover or disconnect.
-  * `apx_text_log_extension`: Log active provider changes at `INFO` level matching `apx-mon` formatting (`[INFO ] [PORT] Provider changed: 1:NodeA/Port -> 4:NodeB/Port`).
-  * `apx-log` / `.apxlog`: Emit `APX_LOG_EVENT_PROVIDER_CHANGE` (`0x0050`) into `server.log` and format in `apx-log print` (text and `--json`). Do not increment the `.apxlog` / `server.log` format minor version (`v1.0` remains unchanged).
-  * `apx-mon`:
-    * Display `(shadowed)` in the `REQUIRER_NODE` column of `apx-mon routing --unconnected` and `apx-mon routing --all` for shadowed providers (`reason = 2: SHADOWED`).
-    * Add `apx-mon routing --multi-provider` (`APX_DIAG_CMD_LIST_MULTI_PROVIDERS`) to report all port signatures with multiple providers (`num_providers > 1`), showing each provider and its status (`ACTIVE` vs. `(shadowed)`).
-* **Testing:**
-  * Add unit and integration tests verifying multi-provider connect, takeover, shadowed disconnect, active disconnect transitions (e.g. `[1, 4, 5, 7]`), and `apx-mon routing --multi-provider` under both `"first"` and `"last"` policies.
+Added `first` and `last` provider arbitration policies for matching ports, with one active provider per signature and failover to a standby provider. See the [provider arbitration design](docs/design/server_file_publication_and_routing.rst#provider-arbitration).
 
 ## 14. Node Definition Cache (Text & Binary Form) (Completed)
 
@@ -266,9 +242,9 @@ The JSON configuration setting `"max-num-events"` and the compile-time macro `AP
 * **Server Configuration & Tests (`app/apx_server`, `tests/`):**
   * Remove `"max-num-events"` from `KNOWN_SERVER_KEYS` in `app/apx_server/src/server_cfg.c`.
   * Remove `"max-num-events"` assertions and test fixtures from `app/apx_server/test/testsuite_server_cfg.c` and `tests/test_server_config_warnings.py`.
-* **Example Configurations & Documentation (`example/`, `docs/`, `cmake/`, `design/`):**
+* **Example Configurations & Documentation (`example/`, `docs/`, `cmake/`):**
   * Remove `"max-num-events": 200` from `example/config/server.json`, `example/monitor/config/server.json`, `example/secure/config/signed_server.json`, `example/secure/config/signed_tls_server.json`, and `example/systemd/server.json`.
-  * Remove `"max-num-events"` from `docs/apps/apx_server.rst`, `cmake/README.md`, and `design/multiple_providers_policy_spec.md`.
+  * Remove `"max-num-events"` from `docs/apps/apx_server.rst` and `cmake/README.md`.
 
 ## 18. Improved Parser Error Diagnostics (Column & Character Offsets) (Completed)
 

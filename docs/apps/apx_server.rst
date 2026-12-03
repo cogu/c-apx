@@ -81,6 +81,8 @@ Server configuration files are formatted as JSON objects. The core server option
      }
    }
 
+.. _server-multiple-provider-policy:
+
 Configuration Parameters
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -107,9 +109,9 @@ Configuration Parameters
      - String
      - ``"first"``
      - Arbitration policy when multiple connected nodes provide a port with the same signature: ``"first"``
-       (the oldest connected provider remains active and newer providers are shadowed until the active provider
-       disconnects) or ``"last"`` (the newest connected provider immediately takes over from the previous active
-       provider). Also accepts key name ``multiple_provider_policy``.
+       (the oldest registered provider remains active and newer providers are shadowed until the active provider
+       disconnects) or ``"last"`` (the newest registered provider takes over from the previous active
+       provider). Also accepts key name ``multiple_provider_policy``. See :ref:`provider-arbitration` for details.
    * - ``max-concurrent-connections``
      - Integer
      - ``256``
