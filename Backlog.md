@@ -6,7 +6,6 @@
 > * [securing_monitor_extension.md](design/securing_monitor_extension.md): Dedicated diagnostic transport (port 5080) and mTLS security.
 > * [event_streaming_and_apxlog_spec.md](design/event_streaming_and_apxlog_spec.md): `server.log` wire framing, `.apxlog` format, and `apx-log` CLI tool.
 > * [apxmon_diagnostics_spec.md](design/apxmon_diagnostics_spec.md): Diagnostic query-response protocol and `apx-mon` CLI tool.
-> * [small_data_and_allocator_spec.md](design/small_data_and_allocator_spec.md): Inline small data pipeline (`APX_SMALL_DATA_SIZE`), small object allocator (`soa`), and event queue configuration.
 > * [multiple_providers_policy_spec.md](design/multiple_providers_policy_spec.md): Multiple port providers arbitration policy (`"first"` vs. `"last"`), provider state machine, and observability.
 
 ---
@@ -187,30 +186,7 @@ The `c-apx` codebase contains numerous compile-time `#if APX_DEBUG_ENABLE` check
 
 ## 12. Small Data Support in Command Pipeline & Retiring `apx_allocator_t` (Completed)
 
-* Detailed historical analysis and 3-tier architecture defined in [small_data_and_allocator_spec.md](design/small_data_and_allocator_spec.md).
-
-In `apx_command_t` (`apx_core/include/apx/command.h`), the `data3` union overlays `void *ptr` with an inline buffer `uint8_t data[APX_SMALL_DATA_SIZE]` (`8` bytes). Currently, all local data transmission via `APX_CMD_SEND_LOCAL_DATA` treats `data3.ptr` as a heap-allocated pointer (`malloc` / `free`), while `apx_connection_base_t` spawns an unused `apx_allocator_t` wrapper and background thread on every connection.
-
-To eliminate heap allocation overhead and per-connection garbage-collector threads, retire `allocator.c` (`apx_allocator_t`) and maintain `soa_t` directly inside `apx_file_manager_worker_t` (protected by `self->queue_lock`) with a 3-tier allocation pipeline:
-
-1. **Tier 1 — Inline Small Data (`1 .. 8` bytes, `size <= APX_SMALL_DATA_SIZE`):**
-   * Enqueued as `APX_CMD_SEND_LOCAL_SMALL_DATA` with payload bytes embedded directly in `cmd.data3.data[0..7]` (zero allocations, zero frees).
-2. **Tier 2 — Small Data via SOA (`9 .. 32` bytes, `APX_SMALL_DATA_SIZE < size <= SOA_SMALL_OBJECT_MAX_SIZE`):**
-   * Enqueued as `APX_CMD_SEND_LOCAL_SOA_DATA` with `cmd.data3.ptr` allocated from `worker->soa` (`soa_alloc()`) and freed via `soa_free()` under `self->queue_lock`.
-3. **Tier 3 — Normal / Large Data (`> 32` bytes, `size > SOA_SMALL_OBJECT_MAX_SIZE`):**
-   * Enqueued as `APX_CMD_SEND_LOCAL_DATA` with `cmd.data3.ptr` allocated on the heap via `malloc()` and freed via `free()`.
-
-* [x] **Retire `apx_allocator_t` (`allocator.c`, `allocator.h`, `testsuite_allocator.c`):**
-  * Remove `allocator.c`, `allocator.h`, and `testsuite_allocator.c` from `apx_core`.
-  * Remove `apx_allocator_t allocator` from `apx_connection_base_t` and remove the `allocator` parameter from `apx_file_manager_create()` and `apx_file_manager_shared_create()`.
-* [x] **Command Definition, Documentation & Builder Fix (`command.h`, `command.c`):**
-  * Add `APX_CMD_SEND_LOCAL_SMALL_DATA` and `APX_CMD_SEND_LOCAL_SOA_DATA` to `apx_cmd_type_t`.
-  * Add a `"Command field usage and ownership"` comment block to `command.h` (matching the `"Event field usage and ownership"` documentation in `event.h`) documenting `data1`, `data2`, `data3`, and ownership semantics for every `APX_CMD_*`.
-  * Fix `apx_build_command_with_data()` in `command.c` to copy `d2` (`size`) bytes (`d2 <= APX_SMALL_DATA_SIZE`) rather than unconditionally reading `APX_SMALL_DATA_SIZE` bytes from `d3`.
-* [x] **File Manager Worker & 3-Tier Dispatch (`file_manager_worker.c`, `file_manager.c`, `node_instance.c`):**
-  * Embed `soa_t soa;` in `apx_file_manager_worker_t` (`soa_init` on create, `soa_destroy` on destroy).
-  * Implement `apx_file_manager_worker_prepare_send_local_small_data()` and `apx_file_manager_worker_prepare_send_local_soa_data()`, and handle both in `process_single_command()` and `cleanup_cmd_queue()`.
-  * Add `apx_file_manager_write_local_data(self, address, const uint8_t *data, apx_size_t size)` in `file_manager.c` to automatically select Tier 1 (`<= 8` B), Tier 2 (`9..32` B), or Tier 3 (`> 32` B), and call it from `remote_route_data_to_file()` in `node_instance.c`.
+Replaced the separate allocator with worker-owned storage for copied local-file writes: inline bytes, small-object allocator blocks, or heap buffers. See the [file manager command pipeline](docs/design/file_manager.rst) for the storage thresholds and ownership rules.
 
 ## 13. Support Multiple Providers per Require Port (`multiple-provider-policy`) (Completed)
 

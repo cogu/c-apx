@@ -18,6 +18,9 @@ For detailed specifications of APX virtual file structures and memory layouts, r
 
 The file manager tracks file states (open, requested, synced), generates address mappings, and handles low-level write/read messages.
 
+For how outgoing writes are queued and who owns their buffers, see
+:doc:`../design/file_manager`.
+
 API Reference
 -------------
 
