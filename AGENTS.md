@@ -90,7 +90,7 @@ Use the sibling checkout to read the specification source. When linking to APX f
   * `numheader.md` (NumHeader16 / NumHeader32 framing)
   * `remotefile1_0.md` (RemoteFile v1.0)
   * `remotefile1_1.md` (RemoteFile v1.1, including signed files, NACK, and `FileStream`)
-* **Local Design Proposals**: `design/` (in this repository) contains `c-apx`-specific architecture and feature specifications.
+* **Internal Design**: [docs/design/index.rst](docs/design/index.rst) describes the current `c-apx` implementation, including component responsibilities, ownership, and invariants.
 
 ---
 
