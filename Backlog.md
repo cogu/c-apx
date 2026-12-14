@@ -5,421 +5,52 @@
 
 ---
 
-# Release v0.4.0 (Current Phase)
-
-These are the items left to implement for c-apx v0.4.0.
-
-## 1. Analyze all TODO comments in the c-apx code (Completed)
-
-* [x] **Completed**: All inline TODO comments across the repository have been investigated and resolved:
-  * Implemented missing functionality (e.g. `apx_vm_deserializer_unpack_char8`, file manager error handling/cleanup, socket accept cleanup).
-  * Removed obsolete, stale, and duplicate comments.
-  * Extracted major architectural features into dedicated items in this backlog (Items 8, 12, 13, 14).
-
-## 2. Event Streaming Protocol & .apxlog Binary Container (apx-log) (Completed)
-
-* See the [event logging design](docs/design/logging.rst) for the `server.log` event format and `.apxlog` container.
-* [x] **RemoteFile Stream Delivery (`server.log`):**
-  * Deliver event stream via virtual stream file `server.log` (RemoteFile type `FileStream` / `RMF_FILE_TYPE_STREAM`), avoiding modifications to low-level RemoteFile wire opcodes.
-  * Server announces logging capability on the configured monitor endpoint by publishing `server.log`; a recorder subscribes by opening the stream.
-  * A bounded ring buffer in `apx_monitor_extension` accounts for overflow with `EVENTS_DROPPED` records.
-* [x] **High-Precision Cross-Platform Timestamps:**
-  * Portable `apx_get_unix_time_ns()` and `apx_get_monotonic_time_ns()` in `apx_core` / `apx/util.h` returning nanoseconds.
-* [x] **Self-Contained Snapshots & `.apxlog` Binary Format:**
-  * Initial state snapshot on stream open: active connections, `.apx` definition IDL texts, and published files/ports.
-  * 64-byte file header (`\0APXLOG\n`), append-only sequential event records (canonical NumHeader32 length prefix + 28-byte event header + payload in Little-Endian).
-* [x] **`apx-log` Utility (`app/apx_log`):**
-  * `apx-log record [OPTIONS] <FILE>`: Stream live server events directly to disk into `.apxlog` binary container format.
-  * `apx-log info [OPTIONS] <FILE>`: Metadata inspection and file summary (timestamps, duration, record count, file size, optional `--json`).
-  * `apx-log print [OPTIONS] <FILE>`: Sequential event stream decoding and console display (formatted text and `--json` NDJSON output).
-
-## 3. Complete File Observation in Server Monitor (Completed)
-
-* **Implement Extended File Info (`apx_core`):**
-  * Implement `apx_core/src/extended_file_info.c` (constructors, destructors, clone, accessors) and register in `CMakeLists.txt`.
-* **Enhance Server Connection Event Listener (`event_listener.h`):**
-  * Add `file_opened` and `file_closed` callbacks to `apx_server_connection_event_listener_t`.
-  * Add connection-level `file_written` callback (`apx_file_write_event_func_t`) to observe data writes without modifying `apx_file_t` internals.
-  * Emit `APX_EVENT_REMOTE_FILE_OPENED` in `file_manager.c` and `server_connection.c`.
-* **Complete `observed_file.c` & `observed_file.h`:**
-  * Implement `apx_observed_file_create()` / `_destroy()` wrapping `rmf_extended_file_info_t`.
-  * Fix syntax typo in `apx_observed_file_delete()` (stray semicolon on `if (self != NULL);`).
-* **State & Lifecycle Tracking in `server_monitor.c`:**
-  * In `register_connection_listener()`, register `file_published`, `file_opened`, and `file_written`.
-  * Manage `apx_observed_file_t` instances in `apx_observed_connection_t->file_list`.
-  * Advance `rmf_extended_file_info_t->data_state` through its lifecycle:
-    `WAITING_FOR_FILE_OPEN_REQUEST` → `WAITING_FOR_FILE_DATA` → `SYNCHRONIZED`.
-* **Unit Tests:**
-  * Add test cases to `testsuite_server_monitor_state.c` verifying file creation, state transitions, and file list management.
-
-## 4. RemoteFile Stream File Protocol Implementation (`apx_core`) (Completed)
-
-See [RemoteFile v1.1 FileStream](https://apx.readthedocs.io/en/latest/specifications/protocols/remotefile1_1.html#stream-files-filestream) for the protocol, command assignments, and state machine.
-
-* [x] **Protocol Commands & Wire Encoders/Decoders (`remotefile.h` / `remotefile.c`):**
-  * Implement encoding and decoding for the stream open, open response, window update, and abort commands.
-  * Add unit tests in `testsuite_remotefile.c` covering serialization and deserialization edge cases.
-* [x] **Stream Lifecycle & Negotiation (`file_manager.c` / `file_manager_worker.c`):**
-  * Support `RMF_FILE_TYPE_STREAM` in file manager registration and publication.
-  * Implement receiver-side open request API: `apx_file_manager_open_stream(self, file, max_block_size, window_blocks)`.
-  * Implement publisher-side negotiation in worker:
-    * `BlockSize = min(FileSize, MaxBlockSize)`.
-    * `WindowBlocks = min(requested, max_supported)`.
-    * Emit `RMF_CMD_STREAM_OPEN_RSP` and transition stream state to OPEN.
-  * Implement clean stream abort and release of queued data without closing the transport connection.
-* [x] **Block-Preserving Framing & Reassembly (`file_manager_receiver.c` / `file.c`):**
-  * Enforce offset `0` writing constraint for `FileStream`.
-  * Accumulate fragmented writes where `MORE_BIT = 1` into a continuous buffer up to negotiated `BlockSize`.
-  * On final packet with `MORE_BIT = 0`, dispatch the complete, atomic application block to registered file listener (`apx_file_write_event_func_t`).
-* [x] **Cumulative Credit-Based Flow Control:**
-  * **Publisher**: Maintain `transmitted_blocks` and `consumed_blocks` counters; pause stream writes when `transmitted_blocks - consumed_blocks >= WindowBlocks`.
-  * **Receiver**: Return credit via `RMF_CMD_STREAM_WINDOW_UPDATE` whenever application consumes $\ge 50\%$ of `WindowBlocks`.
-* [x] **Testing:**
-  * Add unit tests in `testsuite_file_manager.c` verifying stream open handshake, block reassembly with `MORE_BIT`, window exhaustion/unblock, and abort teardown.
-
-## 5. Server Event Tap & Stream Producer (`server.log`) (Completed)
-
-* [x] **Event Tap Integration (`apx_monitor_extension` / `server_monitor.c`):**
-  * Hook into server connection and file lifecycle events:
-    * `on_connection_accepted` $\to$ emit `EVENT_CONNECTION_CREATE`.
-    * `on_connection_disconnected` $\to$ emit `EVENT_CONNECTION_CLOSE`.
-    * `on_file_published` $\to$ emit `EVENT_FILE_PUBLISH`.
-    * `on_file_revoked` $\to$ emit `EVENT_FILE_REVOKE`.
-    * `on_file_written` $\to$ emit `EVENT_FILE_WRITE` with exact timestamp, address, and payload bytes.
-  * Gate live event capture on active log streams.
-* [x] **Circular Ring Buffer & Drop-Count Accounting:**
-  * Implement a bounded circular ring buffer with drop tracking to isolate the server real-time signal routing thread from the logging transport.
-  * When buffer capacity is exceeded, drop incoming events and enqueue an `EVENT_EVENTS_DROPPED` record with drop counts and sequence intervals upon recovery.
-* [x] **Snapshot Generation on Subscription:**
-  * When a recording client opens `server.log`, generate a coherent initial snapshot sequence:
-    `STREAM_BEGIN` $\to$ connected client IDs/tags $\to$ active node `.apx` definitions $\to$ current port values $\to$ `SNAPSHOT_END`.
-* [x] **RemoteFile Stream Delivery (`FileStream`):**
-  * Publish `server.log` with `FileType = FileStream` (RemoteFile v1.1).
-  * Enqueue discrete binary event blocks via `apx_file_manager_send_local_data`.
-* [x] **Unit & Integration Tests:**
-  * Add unit tests in `testsuite_monitor_extension.c` verifying ring buffer overflow and drop accounting, fast-path tap activation/deactivation, and snapshot generation without memory leaks or race conditions.
-
-## 6. APX Diagnostic Protocol & `apx-mon` CLI Application (Retires `apx_info`) (Completed)
-
-Replaced `apx_info` with `apx-mon`, using versioned RemoteFile streams for queries and notifications. See the [monitor design](docs/design/monitor.rst) and [CLI reference](docs/apps/apx_mon.rst).
-
-## 7. Dedicated Diagnostic Transport & TLS Security for Server Monitor (Completed)
-
-Added a dedicated diagnostic listener with configurable UNIX-domain and TCP endpoints and optional TLS/mTLS on TCP. See the [monitor extension configuration](docs/extensions/monitor.rst).
-
-## 8. Implement Worker Command Stubs (`file_manager_worker.c`) (Completed)
-
-* [x] Implement `APX_CMD_REVOKE_LOCAL_FILE` (completed).
-* [x] Implement `APX_CMD_CLOSE_REMOTE_FILE` (completed).
-* [x] Implement `APX_CMD_SEND_ERROR_CODE` (completed).
-
-## 9. Shared Library Symbol Visibility and Windows DLL Export (Moved to v0.8.0)
-
-* Deferred to [Release v0.8.0, Item 2](#2-shared-library-symbol-visibility-and-windows-dll-export).
-
-## 10. Switch `apx-node` and `apx-control` to Newline-Delimited JSON (NDJSON) (Completed)
-
-Previously, `app/apx_node/src/json_server_connection.c` and `app/apx_control/src/message_client_connection.c` framed JSON messages using a binary `numheader32` length prefix ("length-prefixed JSON"). This prevented generic tools (such as `nc`, `socat`, or standard shell pipelines) from sending raw JSON directly (e.g., `echo '{"VehicleSpeed": 72.5}' | nc -U /tmp/apx_node.socket` failed because `{` was interpreted as a binary length header).
-
-* [x] **Retire Length-Prefixed (`numheader32`) JSON in `apx-node` JSON Message Server:**
-  * Remove `numheader` binary framing completely from `json_server_connection.c`.
-  * Support pure Newline-Delimited JSON (NDJSON): ingest stream by scanning for `\n` line delimiters, stripping trailing `\r` (`\r\n`), and parsing each line with `dtl_json_load_bstr()`.
-* [x] **Update `apx-control` to NDJSON:**
-  * Update `message_client_prepare_message()` to send raw JSON terminated with `\n` without binary length headers.
-* [x] **Testing & Tooling:**
-  * Enable direct shell integration and piping from `nc -U`, `socat`, and standard POSIX utilities without needing helper wrappers.
-  * Add pytest integration tests verifying NDJSON updates via raw socket streaming and `apx-control`.
-
-## 11. Modernize TextLog Extension & Logging Infrastructure (Completed)
-
-The `c-apx` codebase contains numerous compile-time `#if APX_DEBUG_ENABLE` checks and raw `printf` statements across server and connection components. While `apx_log_level_t` exists in `apx_core/include/apx/types.h` and `apx_server_log_write()` is implemented, the `apx_text_log_extension` ignores log levels and lacks runtime level filtering.
-
-* [x] **TextLog Extension Configuration & Level Filtering:**
-  * Support a `"log-level"` setting (values: `"CRITICAL"`, `"ERROR"`, `"WARNING"`, `"INFO"`, `"DEBUG"`; default: `"INFO"`) in `server.json` under `"textlog-extension"`.
-  * Add string conversion utilities (`apx_log_level_from_string()` / `apx_log_level_to_string()`).
-  * Add `log_level` to `apx_text_log_base_t` / `apx_server_text_log_t` and filter incoming log events so only messages with `level <= configured_level` are output.
-* [x] **Standardized Log Message Formatting:**
-  * Support a `"use-timestamp"` boolean setting (default: `false`) in `server.json` under `"textlog-extension"`.
-  * Format output with consistent prefixes: `[<timestamp>] [<LEVEL>] [<LABEL>] <message>` (or `[<LEVEL>] [<LABEL>] <message>` when timestamps are disabled) with fixed-width padded levels and labels for column alignment.
-  * Classify built-in server events in `server_text_log.c` with appropriate log levels instead of direct unlevelled prints (e.g., connections/disconnections and file publishes as `INFO`, port routing and protocol header handshakes as `DEBUG`).
-* [x] **Replace Legacy Server `APX_DEBUG_ENABLE` Prints:**
-  * Replace compile-time `#if APX_DEBUG_ENABLE` prints in server modules (`server_connection.c`, `connection_manager.c`, `socket_server_connection.c`, `socket_server.c`, `tls_server.c`, `tls_server_connection.c`) with `apx_server_log_write(server, APX_LOG_LEVEL_DEBUG, ...)`.
-  * Ensure high-frequency debug logging (such as packet reception/transmission) does not exhaust server event loop memory via early check on active log listeners before event allocation.
-* [x] **Complete Syslog Integration (`syslog-enabled`):**
-  * Wire up `syslog-enabled` and `syslog-label` in `server_text_log_extension.c` and `text_log_base.c` using POSIX `syslog(priority, ...)`, mapping `apx_log_level_t` directly to syslog priorities (`LOG_CRIT`, `LOG_ERR`, `LOG_WARNING`, `LOG_INFO`, `LOG_DEBUG`).
-
-## 12. Small Data Support in Command Pipeline & Retiring `apx_allocator_t` (Completed)
-
-Replaced the separate allocator with worker-owned storage for copied local-file writes: inline bytes, small-object allocator blocks, or heap buffers. See the [file manager command pipeline](docs/design/file_manager.rst) for the storage thresholds and ownership rules.
-
-## 13. Support Multiple Providers per Require Port (`multiple-provider-policy`) (Completed)
-
-Added `first` and `last` provider arbitration policies for matching ports, with one active provider per signature and failover to a standby provider. See the [provider arbitration design](docs/design/server_file_publication_and_routing.rst#provider-arbitration).
-
-## 14. Node Definition Cache (Text & Binary Form) (Completed)
-
-Added optional on-disk caching for logical `.apx` text (Level 1) and compiled `.apxc` definitions (Level 2). A usable pre-transfer hit skips definition transfer; a compiled hit also skips parsing and compilation. Signed publications are eligible only after signature verification (item 25). See the [server node definition cache design](docs/design/node_definition_cache.rst).
-
-## 15. Unknown Configuration Key Warnings (Completed)
-
-Prevent misspelled or unrecognized JSON configuration keys from being silently ignored.
-
-* Warn about unknown top-level configuration section names and unknown keys within recognized server and extension sections, including nested configuration objects.
-* Warn when an enabled extension has missing minimum configuration (e.g., `socket-server-extension` enabled with no listening transports, or `monitor-extension` enabled with no endpoints).
-* Identify the unrecognized section or key and its configuration path in each warning (e.g., `textlog-extension.use-timestmp`).
-* Make warnings visible during startup without depending on the text logging extension being enabled.
-* Warn and continue: unknown keys remain ignored, and existing startup and default-value behavior is unchanged.
-* Recognize existing supported aliases and registered extension section names. Omitted optional settings continue to use their defaults without warnings.
-* Emit unknown-configuration warnings directly to stderr, independently of extension initialization, logging destinations, and log-level filtering.
-
-**Out of scope:** Typo suggestions, Levenshtein distance, strict mode, new CLI/configuration options, and a general schema or value/type-validation framework.
-
-**Acceptance criteria:** Tests cover warnings for unknown sections and keys, continued startup after these warnings, and no unknown-key warnings for recognized keys, supported aliases, or omitted optional settings.
-
-## 16. Compressed Transfer of APX Node Definitions (Signed and Unsigned) (Completed)
-
-**Status:** Completed. Explicit C client compression selection, argument-free `apx-node --compressed`, receiver validation/resource bounds, and logical definition/rejection logging are implemented and verified with both backends.
-
-**Depends on:** [Item 20: Compression Backend and CMake Integration](#20-compression-backend-and-cmake-integration-completed).
-
-See the [server definition-loading design](docs/design/apx_server.rst) for the C implementation and [RemoteFile v1.1](https://apx.readthedocs.io/en/latest/specifications/protocols/remotefile1_1.html#compressed-definition-transfer) for the wire contract.
-
-* Support unsigned and signed definitions using zlib-wrapped DEFLATE (RFC 1950 / RFC 1951). Preserve every RMFP 1.0 opcode and the legacy unsigned/uncompressed publication at ID 3.
-* Clean up the RemoteFile implementation layer to match the revised RMFP 1.1 allocation: keep header acceptance at 20, group signed/compressed publication at 21-23, and move stream control to 24-27. Remove obsolete `RMF_CMD_CONNECTION_CREATE`, `RMF_CMD_CONNECTION_REVOKE`, `RMF_CMD_PUBLISH_REMOTE_FILE_MSG`, and `RMF_CMD_PUBLISH_SIGNED_REMOTE_FILE_MSG` definitions and unused helpers/tests. Align encoders/decoders, dispatch, and wire-format fixtures; retain independent application event IDs unchanged.
-* Add an explicit definition-compression setting to the C client API, accepting a separate enable/disable choice and level `-1` (backend default) or `0` through `9`. Add an argument-free `--compressed` flag to `apx-node`, selecting the backend default (currently level 6). Uncompressed publication remains the default; level 0 still produces a zlib stream. Honor the application's choice without size heuristics, automatic representation selection, or fallback. A future CLI `--compression-level=<level>` is not required for this item.
-* Keep the original logical definition for parsing, inspection, hashing, and signing, and prepare a separate compressed transfer buffer before publication. Compression applies only to APX definition files; signal data, initial values, and port-count data remain uncompressed.
-* Bound and validate decompression before parsing. With item 14's optional cache, a valid advertised SHA-256 cache hit can skip transfer for plain or compressed definitions. Signed publications must pass pre-transfer signature verification (item 25); on a miss, the server verifies the received logical bytes against the signed digest. Compression itself does not require caching.
-* Use item 20's internal compression/decompression API without library-specific calls in the RemoteFile layer. Dynamic C clients compress definitions before publication; receivers use bounded decompression. The wire format remains independent of the selected backend.
-* Normalize successful monitor/log definition events to validated uncompressed text and logical sizes, consistently in live capture and snapshots. Emit `NODE_DEFINITION_REJECTED` for failed plain or compressed attempts, preserving connection identity, encoding, advertised sizes, failure stage, detected error, and intended NACK code. Keep real RemoteFile address ranges and sizes encoded. See [definition events](docs/design/logging.rst#logging-definition-events).
-
-**Acceptance criteria:** Tests cover opcode cleanup and renumbering with unique RMFP 1.1 IDs and unchanged RMFP 1.0 IDs, signed/unsigned and compressed/uncompressed C client/server operation, explicit API and `--compressed` selection with the existing uncompressed default, fragmented transfers, malformed input, resource limits, cleanup, unchanged signature policy, and the definition/logging contract. Sender tests cover every API level (`-1` and `0` through `9`), actual CLI publication metadata/payloads, signed-node admission, small definitions that grow under compression, and ordinary signal-data behavior with either definition representation.
-
-**Out of scope:** Backend implementation and CMake dependency setup (item 20), automatic legacy fallback/capability negotiation, signal/initial-value/port-count compression, and implementation of the node-definition cache. py-apx and APX-ES will be developed together as part of the ecosystem work for c-apx v0.6.0. Generator, other-language client, gateway, broader interoperability/lifecycle acceptance, and performance benchmark work are not completion criteria for this item.
-
-## 17. Retire Unused `"max-num-events"` Configuration & `APX_MAX_NUM_EVENTS` (Completed)
-
-* **Status**: Completed
-
-The JSON configuration setting `"max-num-events"` and the compile-time macro `APX_MAX_NUM_EVENTS` (`apx_core/include/apx/cfg.h:49`) are unused leftovers from an early `v0.3.x` refactoring (`commit 1c8b833`, Sep 2019) when `apx_server_t` briefly accepted a `maxNumEvents` cap for a server-level ringbuffer.
-
-* **Core Header Cleanup (`apx_core/include/apx/cfg.h`):**
-  * Remove unused `#define APX_MAX_NUM_EVENTS 1000`.
-* **Server Configuration & Tests (`app/apx_server`, `tests/`):**
-  * Remove `"max-num-events"` from `KNOWN_SERVER_KEYS` in `app/apx_server/src/server_cfg.c`.
-  * Remove `"max-num-events"` assertions and test fixtures from `app/apx_server/test/testsuite_server_cfg.c` and `tests/test_server_config_warnings.py`.
-* **Example Configurations & Documentation (`example/`, `docs/`, `cmake/`):**
-  * Remove `"max-num-events": 200` from `example/config/server.json`, `example/monitor/config/server.json`, `example/secure/config/signed_server.json`, `example/secure/config/signed_tls_server.json`, and `example/systemd/server.json`.
-  * Remove `"max-num-events"` from `docs/apps/apx_server.rst` and `cmake/README.md`.
-
-## 18. Improved Parser Error Diagnostics (Column & Character Offsets) (Completed)
-
-* **Status:** Completed. Added 1-based UTF-8 `error_column`, 0-based `error_offset`, and raw `error_line_text` tracking to `apx_parser_t` (with `apx_parser_get_error_column()`, `apx_parser_get_error_offset()`, `apx_parser_get_error_line_text()`, and `apx_parser_format_error()`), propagated exact failure pointers across `signature_parser.c`, `attribute_parser.c`, `parser_base.c`, and `parser.c`, and integrated compiler-style `<file>:<line>:<col>: error: <description>` + caret diagnostics into `apx_server` definition rejection logs and `apx-node --check`. Covered by unit tests in `testsuite_parser.c` and integration tests in `test_apx_node_check.py` and `test_server_definition_events.py`. (Completed)
-
-* **Status:** Completed. Added 1-based UTF-8 `error_column`, 0-based `error_offset`, and raw `error_line_text` tracking to `apx_parser_t` (with `apx_parser_get_error_column()`, `apx_parser_get_error_offset()`, `apx_parser_get_error_line_text()`, and `apx_parser_format_error()`), propagated exact failure pointers across `signature_parser.c`, `attribute_parser.c`, `parser_base.c`, and `parser.c`, and integrated compiler-style `<file>:<line>:<col>: error: <description>` + caret diagnostics into `apx_server` definition rejection logs and `apx-node --check`. Covered by unit tests in `testsuite_parser.c` and integration tests in `test_apx_node_check.py` and `test_server_definition_events.py`.
-
-* **Background & Motivation:**
-  * When parsing APX definitions (`.apx`), syntax errors in port declarations, type declarations, attributes, or data signatures currently only report the line number (`apx_parser_get_error_line()`).
-  * In complex nested record signatures or large definitions, developers must manually hunt through long lines to find syntax errors (e.g., missing closing braces, invalid type codes, stray characters).
-  * `apx_signature_parser_t` already records the exact failure pointer (`error_pos`) internally via `apx_signature_parser_set_error()`, but `apx_parser_t` currently passes `NULL` and does not compute or expose column/byte offsets.
-
-* **Parser State & API Enhancements (`apx_parser`):**
-  * Add `int32_t error_column` (1-based column offset) and `int32_t error_offset` (byte offset) to `apx_parser_t`.
-  * Add accessor: `int32_t apx_parser_get_error_column(const apx_parser_t *self);`.
-  * Update `state_parse_data_signature()` in `parser.c` to pass `&error_pos` into `apx_signature_parser_get_last_error(parser, &error_pos)` and compute column offset relative to `line_begin`.
-  * Update `attribute_parser` and `parser_base` to record error positions for attribute syntax errors, stray characters, and unmatched delimiters.
-
-* **Diagnostic Formatting & Server Logging:**
-  * Implement compiler-style diagnostic formatting:
-    `"<file>:<line>:<col>: error: <description>\n    <line_text>\n    ^\n"`
-  * Integrate into `apx_server` connection admission logging when rejecting invalid node definitions, making misconfigured client definitions immediately identifiable in logs.
-
-* **Test Coverage (`testsuite_parser.c`):**
-  * Unit tests verifying exact line and column numbers for:
-    * Unmatched bracket/brace inside complex record signatures.
-    * Invalid type specifier characters.
-    * Exceeding `APX_MAX_PSG_LEN`.
-    * Malformed attribute syntax and stray characters.
-
-## 19. Handshake & Greeting Timeout (Slowloris / Handshake Starvation Protection) (Completed)
-
-* **Status:** Completed. Added thread-safe `connect_monotonic_time_ns`, `state_lock`, and idempotent `disconnected_notified` tracking on `apx_server_connection_t`; audited `active_connections` in `apx_connection_manager_t`'s cleanup thread to evict unaccepted connections exceeding `handshake-timeout-ms` (default `3000` ms, `0` to disable), log a warning, close the socket outside locks, trigger disconnect cleanup, and flush server events prior to deletion; added `apx_server_set_handshake_timeout_ms()` / `apx_server_get_handshake_timeout_ms()` and JSON config parsing/validation (`handshake-timeout-ms` / `handshake_timeout_ms`). Covered by C unit tests (`testsuite_server.c`, `testsuite_server_cfg.c`) and Python integration tests (`tests/test_server_lifecycle.py`).
-
-* **Background & Motivation:**
-  * When a client connects via TCP, UNIX domain socket, or VSOCK, `apx_server_accept_connection()` immediately accepts the connection and attaches it to `connection_manager->active_connections`, consuming 1 slot toward `max-concurrent-connections`.
-  * The connection enters `APX_CONNECTION_STATE_CONNECTING` awaiting the RemoteFile greeting header (`RMF_GREETING_1_1_START` / `RMF_GREETING_1_0_START`).
-  * If an unauthenticated or malicious client connects and remains completely silent (or sends incomplete bytes), the server never times out the connection.
-  * Spawning `max-concurrent-connections` (default: 256) silent dummy connections exhausts all available connection slots, causing legitimate APX client nodes to be rejected indefinitely with `"Concurrent connection limit exceeded"`. Even if cryptographic signature verification (`require-signed-nodes`) is enabled, it is never reached because authentication requires the greeting header and definition transmission.
-
-* **Connection Timestamp & State Tracking (`server_connection`):**
-  * Record `uint64_t connect_monotonic_time_ms` (or `connect_monotonic_time_ns`) on `apx_server_connection_t` upon creation using `cutil_get_monotonic_time_ms()` / `apx_get_monotonic_time_ns()`.
-  * Track whether the handshake has been completed (`APX_CONNECTION_STATE_ACCEPTED`).
-
-* **Background Timeout Audit in Connection Manager (`connection_manager.c`):**
-  * Enhance `cleanup_task` in `apx_connection_manager_t` to audit `active_connections` during its periodic cycle.
-  * For any connection in `active_connections` whose state is not `APX_CONNECTION_STATE_ACCEPTED` and whose elapsed time exceeds `handshake_timeout_ms`:
-    * Log a warning (`"[SERVER] Handshake timeout: closing inactive connection %u"`).
-    * Forcibly close the transport socket (`apx_connection_base_close(&conn->base)`).
-    * Detach the connection and move it to `inactive_connections` for cleanup, immediately freeing the connection slot for legitimate nodes.
-
-* **Safe Connection Teardown & Event Synchronization (`connection_manager.c`):**
-  * In `apx_connection_manager_cleanup_task_main()`, flush pending server events via `apx_server_flush_events(server)`
-    prior to invoking `apx_connection_base_delete(&serverConnection->base)`.
-  * Guarantees that any in-flight events referencing the connection (e.g. `APX_EVENT_PROTOCOL_HEADER_ACCEPTED` or
-    `APX_EVENT_REMOTE_FILE_PUBLISHED`) are fully processed by the event loop thread before the connection memory and
-    its internal mutexes are destroyed, preventing data races during rapid client disconnects.
-
-* **Server JSON Configuration (`server.json` / `server_cfg.c`):**
-  * Support `"handshake-timeout-ms"` (with alias `"handshake_timeout_ms"`, default: `3000` ms; `0` to disable) under the `"apx-server"` section of `server.json`.
-  * Validate that the value is a positive integer (or `0`); emit a warning on invalid input and default to `3000`.
-  * Expose getter/setter on `apx_server_t`: `apx_server_set_handshake_timeout_ms()` / `apx_server_get_handshake_timeout_ms()`.
-
-* **Test Coverage:**
-  * Unit tests in `testsuite_server.c` / `testsuite_connection_manager.c` verifying that connections that do not send a greeting header within the configured timeout are evicted and their slots reclaimed.
-  * Unit tests in `testsuite_server_cfg.c` for parsing `"handshake-timeout-ms"` and invalid-value warnings.
-  * Integration tests in `tests/test_server_lifecycle.py` simulating silent/unresponsive clients and verifying that legitimate clients can connect after timeouts expire.
-
-## 20. Compression Backend and CMake Integration (Completed)
-
-**Status:** Completed. Provide the codec and build infrastructure required by [item 16](#16-compressed-transfer-of-apx-node-definitions-signed-and-unsigned-completed), independently of RemoteFile, signing, or caching.
-
-See [Definition Compression](cmake/README.md#definition-compression) for backend selection and offline builds.
-
-* **Internal API:** Support both compression and bounded decompression of one zlib-wrapped DEFLATE stream (RFC 1950 / RFC 1951), without preset dictionaries. Dynamic C clients need compression; servers receiving definitions need decompression. Define explicit buffer ownership, output sizes, and repository-standard error reporting. Keep library-specific includes, calls, and preprocessor selection inside the compression module.
-* **Backend Selection:** Add one CMake cache string, `APX_COMPRESSION_BACKEND`, accepting `zlib` or `miniz`. Default to zlib for Linux targets and miniz for Windows targets, with explicit overrides on either platform. Compile and link exactly one backend; reject invalid selections or unavailable dependencies rather than silently switching libraries. Keep backend compile definitions target-private.
-* **Dependency Acquisition:** Use `find_package(ZLIB REQUIRED)` and `ZLIB::ZLIB` for zlib. Prefer an installed miniz CMake package; otherwise use `FetchContent` with a pinned upstream `richgel999/miniz` release archive and verified SHA-256. Build with the selected toolchain and disable unrelated dependency examples/tests. Do not introduce a Git submodule or require vcpkg.
-* **Offline and Reproducible Builds:** Support installed packages and CMake's `FETCHCONTENT_SOURCE_DIR_MINIZ` override without network access. Document how to disable automatic fetching and fail clearly when dependencies are unavailable. Keep downloads in the build tree and report the selected backend/version during configuration.
-* **Consistent Codec Behavior:** Enforce output limits during decompression, exact input consumption, complete stream termination, valid zlib headers/checksums, and rejection of preset dictionaries, trailing/concatenated data, raw DEFLATE, and gzip. Handle allocation failures and malformed input explicitly, release all resources, and support concurrent independent calls without shared mutable codec state.
-* **Documentation and Tests:** Document backend selection, platform defaults, dependency/version/license handling, and offline setup. Exercise the same codec tests under both backends, including binary data with embedded zero bytes, empty input, insufficient output space, malformed/truncated streams, allocation/error cleanup, cross-backend interoperability, and Python zlib interoperability. Add focused build/test configurations covering both choices and run the existing ASan/UBSan and mandatory TSan checks for the implementation.
-
-**Acceptance criteria:** Linux can build and pass the codec tests with either backend; Windows defaults to miniz and supports explicit selection of zlib when supplied. Available local dependencies require no download. Both backends produce interoperable streams and equivalent validation/error behavior, without requiring identical compressed bytes.
-
-**Out of scope:** RemoteFile publication and opcode changes, transfer/signature/cache integration (item 16), runtime backend switching, a general-purpose compression framework, and changes to py-apx or APX-ES. Precompressed APX-ES nodes need no runtime codec; other-language clients use their own compatible implementations.
-
-The backend does not imply compression of `server.log` or `.apxlog` containers.
-Logical-definition capture and structured rejection events are owned by item 16.
-
-## 21. Retire Legacy `cutil` SHA-256 in Favor of Mbed TLS (`apx_crypto_sha256`) (Completed)
-
-* **Status:** Completed. Eliminated redundant SHA-256 implementations and unified cryptographic hashing across `c-apx`.
-
-* **Background & Motivation:**
-  * Historically, a public-domain implementation of SHA-256 was bundled into the `cutil` submodule (`cutil/include/sha256.h`, `cutil/src/sha256.c`).
-  * With the integration of Mbed TLS for node authentication, TLS transports, and digital signatures, `apx_core` introduced `apx_crypto_sha256()` in [`apx_core/src/crypto.c`](apx_core/src/crypto.c), which calls `mbedtls_sha256()`.
-  * Currently, the codebase has mixed usage:
-    * [`apx_core/src/node_instance.c`](apx_core/src/node_instance.c) and several connection test suites (`testsuite_client_socket_connection.c`, `testsuite_client_test_connection.c`, etc.) still `#include "sha256.h"` and invoke `sha256_calc()`.
-    * [`apx_core/src/node_manager.c`](apx_core/src/node_manager.c), [`apx_core/src/crypto.c`](apx_core/src/crypto.c), and [`app/apx_sign`](app/apx_sign) use `apx_crypto_sha256()` / Mbed TLS.
-  * Maintaining two independent SHA-256 implementations causes binary bloat, inconsistent APIs, and confusion regarding which hashing function should be used for file digests, caching, and cryptographic verification.
-
-* **Core Tasks (`apx_core`):**
-  * Replace all occurrences of `#include "sha256.h"` and `sha256_calc(...)` in [`apx_core/src/node_instance.c`](apx_core/src/node_instance.c) with `#include "apx/crypto.h"` and `apx_crypto_sha256(...)`.
-  * Update C unit test suites in `apx_core/test/` (`testsuite_client_socket_connection.c`, `testsuite_client_socket_monitor_connection.c`, `testsuite_client_test_connection.c`, `testsuite_server_connection.c`) to use `apx_crypto_sha256()`.
-  * If multi-chunk/streaming hashing is required for large file streams in future items, expose streaming wrapper functions in `apx/crypto.h` (`apx_crypto_sha256_init`, `apx_crypto_sha256_update`, `apx_crypto_sha256_finish`) wrapping `mbedtls_sha256_starts`, `mbedtls_sha256_update`, `mbedtls_sha256_finish`.
-
-* **Submodule & Build Cleanup (`cutil`):**
-  * Remove `sha256.h` dependency from `c-apx` include search paths if feasible.
-
-* **Acceptance criteria:**
-  * Zero references to `sha256.h` or `sha256_calc()` in `c-apx` source and test files.
-  * All definition hashing, signature verification, and test fixtures consistently use `apx_crypto_sha256()`.
-  * All unit and integration test suites pass with zero memory leaks and zero warnings under ASan and TSan.
-
----
-
-## 22. Investigate Unicode (Non-ASCII) Characters in APX Definitions (Completed)
-
-* **Status:** Completed. Audited normative IDL v1.3 spec, `adt_str`, `bstr`, `dtl_json`, and `apx_core`; updated APX IDL v1.3 (`../apx`) with UTF-8 encoding rules, `Name` vs `ScopedName` (`/` and `.` separators for port/type names), and JSON-style `StringLiteral` escapes; hardened `adt_str`, `bstr`, `dtl_json`, and `apx_core` parser/VM/RemoteFile handling with unit and integration regression tests.
-* Check how the APX definition parser handles Unicode encoded as UTF-8 in node, port, and type names, quoted strings, and other definition fields. Compare accepted and rejected input with the normative APX IDL specifications before deciding on the intended behavior.
-* Test non-ASCII characters at the beginning and within lines, malformed UTF-8, and multibyte sequences split across input chunks.
-* Verify that unsupported or malformed input produces an explicit parsing error without assertion failures, infinite loops, or loss of server availability, and that incomplete input is buffered safely.
-* Add regression coverage and document the supported encoding and any field-specific restrictions.
-
-## 23. Send `APX_FILE_NOT_COMPLETE_ERROR` NACK on Incomplete Initial `.apx` and `.out` Writes (Completed)
-
-* **Status:** Completed. Introduced `APX_FILE_NOT_COMPLETE_ERROR` (`87`) with `apx_strerror()` support (and documented it in `../apx/specifications/protocols/remotefile1_1.md`); incomplete initial `.apx` writes now reject via `apx_node_manager_reject_definition()` (emitting `NODE_DEFINITION_REJECTED`, transmitting `RMF_CMD_NACK_MSG`, and cleaning up the pending node), and incomplete initial `.out` writes close the file, emit `FILE_CLOSE` to `apx-log`/monitor listeners, transition provide-port state to `APX_DATA_STATE_DISCONNECTED`, log a warning, and transmit `RMF_CMD_NACK_MSG` without stalling or dropping the connection before NACK delivery. Covered by C unit tests (`testsuite_util.c`, `testsuite_server_connection.c`) and Python integration tests (`tests/test_server_definition_events.py`).
-* **Introduce `APX_FILE_NOT_COMPLETE_ERROR` (`87`)**:
-  * Distinguish high-level initial-file-completeness violations from the lower-level `APX_DATA_NOT_COMPLETE_ERROR` (`59`) already used for RMF transfer / diagnostic file completeness checks (`apx_core/src/file_manager.c`, `apx_core/src/node_instance.c`, `app/apx_mon/src/apx_diag_client_file.c`).
-  * `apx_core/include/apx/error.h`: Define `#define APX_FILE_NOT_COMPLETE_ERROR 87` (following `APX_CHECKSUM_ERROR 86`).
-  * `apx_core/src/util.c`: Add a `case APX_FILE_NOT_COMPLETE_ERROR:` branch to `apx_strerror()`.
-  * `apx_core/test/testsuite_util.c`: Add an assertion for `apx_strerror(APX_FILE_NOT_COMPLETE_ERROR)` in `test_apx_strerror()`.
-  * `../apx/specifications/protocols/remotefile1_1.md`: Consider documenting `APX_FILE_NOT_COMPLETE_ERROR` (`87`) in the Common APX Error Codes table.
-* **Handle incomplete initial `.apx` writes in `apx_node_manager_on_definition_data_written()` (`apx_core/src/node_manager.c:475-497`)**:
-  * Return early when `node_data == NULL` before calling `apx_node_data_definition_data_size(node_data)`.
-  * Add an `else` branch for `if ((offset == 0u) && (size == apx_node_data_definition_data_size(node_data)))`: in `APX_SERVER_MODE`, reject the definition with `apx_node_manager_reject_definition(self, apx_node_instance_get_definition_file(node_instance), APX_DEFINITION_STAGE_TRANSFER, APX_FILE_NOT_COMPLETE_ERROR, APX_FILE_NOT_COMPLETE_ERROR)` so the server logs/emits the rejection, transmits `RMF_CMD_NACK_MSG` via `apx_file_manager_send_error_code()`, and cleans up the node and its mapped files (consistent with `on_definition_transfer_error()` in `apx_core/src/server_connection.c:921-927` and `apx_node_instance_vfile_close_notify()` in `apx_core/src/node_instance.c:1024-1034`). Outside server mode, return `APX_FILE_NOT_COMPLETE_ERROR`.
-* **Handle incomplete initial `.out` writes in `process_remote_write_provide_port_data()` (`apx_core/src/node_instance.c:1802-1834`)**:
-  * Separate write-success checking (`if (retval == APX_NO_ERROR)`) from initial-file-completeness checking (`if ((offset == 0u) && (size == apx_node_data_provide_port_data_size(node_data)))`) in `case APX_DATA_STATE_WAITING_FOR_FILE_DATA:`.
-  * In the incomplete-write `else` branch (when `retval == APX_NO_ERROR` but the first write does not cover `[0, provide_port_data_size)`), send a NACK (`RMF_CMD_NACK_MSG`) with `APX_FILE_NOT_COMPLETE_ERROR` via `apx_file_manager_send_error_code()` (identifying the affected node/file), tear down or transition the node/provide-data state cleanly so `server_connection` does not stall waiting forever, and return `APX_FILE_NOT_COMPLETE_ERROR`.
-* **Verification & Tests**:
-  * Update `test_server_files_wait_for_complete_initial_provide_data` in `apx_core/test/testsuite_server_connection.c` (which currently assumes a partial `.out` write keeps state in `APX_DATA_STATE_WAITING_FOR_FILE_DATA` without error/NACK) and add C unit and Python integration tests covering `RMF_CMD_NACK_MSG` (`APX_FILE_NOT_COMPLETE_ERROR`) for both `.apx` and `.out` incomplete initial writes.
-
-## 24. Reject Unimplemented Queued Ports and `NumHeader16` Framing with `APX_NOT_IMPLEMENTED_ERROR` (Completed)
-
-* **Status:** Completed. `apx_core/src/node_manager.c` now rejects queued ports (`queue_length > 0`) during node building (and binary cache restoration) with `APX_NOT_IMPLEMENTED_ERROR` while reporting the offending line number and sending `RMF_CMD_NACK_MSG`, and `apx_core/src/server_connection.c` rejects 16-bit header negotiation (`Message-Size: 16` / `NumHeader-Format: 16`) with `APX_NOT_IMPLEMENTED_ERROR` (exposed via `apx_server_connection_get_last_error`). Covered by C unit tests (`testsuite_node_manager_client.c`, `testsuite_node_manager_server.c`, `testsuite_server_connection.c`) and Python integration tests (`test_apx_node_check.py`, `test_server_definition_events.py`). Full feature support remains deferred to `v0.6.0` (see `Release v0.6.0`, Items 2 and 3).
-* **Reject Queued Ports (`Q[n]`) Explicitly**:
-  * Currently queued attributes are parsed in `apx_core/src/attribute_parser.c` (`queue_length > 0`) and compiled in `apx_core/src/compiler.c` (`apx_compiler_compile_port()`), causing initializer writes to corrupt queue prefix bytes and only failing later during server routing in `apx_core/src/node_instance.c`.
-  * Reject definitions declaring queued ports (`queue_length > 0`) with `APX_NOT_IMPLEMENTED_ERROR` during parsing or node compilation/building (before node construction proceeds), returning the offending line number and rejecting remote nodes cleanly with `RMF_CMD_NACK_MSG`.
-  * Add C unit tests (and `apx-node --check` test coverage) confirming `Q[n]` fails cleanly with `APX_NOT_IMPLEMENTED_ERROR`.
-* **Reject `NumHeader16` (`Message-Size: 16` / `NumHeader-Format: 16`) in Greeting Negotiation**:
-  * Currently `apx_core/src/server_connection.c` (`parse_greeting_line`) accepts `size == 16` and stores a 2-byte header width while subsequent frame decoding unconditionally calls `numheader_decode32`.
-  * Reject 16-bit header width selection in the server greeting with `APX_NOT_IMPLEMENTED_ERROR` (and ensure any client greeting parser follows the same contract if applicable) until 16-bit framing is implemented in `v0.6.0`.
-  * Add C unit tests verifying 16-bit framing negotiation is rejected with `APX_NOT_IMPLEMENTED_ERROR`.
-
-## 25. Include SHA-256 Digest in Signed Definition Publication Commands (RMFP 1.1) (Completed)
-
-* **Status:** Completed. `RMF_CMD_PUBLISH_SIGNED_FILE` (`21`) and `RMF_CMD_PUBLISH_SIGNED_COMPRESSED_FILE` (`23`) now carry `DigestData[32]` before `SignatureData[64]` in both `../apx/specifications/protocols/remotefile1_1.md` and `c-apx`, enabling pre-transfer ECDSA verification, immediate rejection of invalid/revoked signatures, zero-transfer L1/L2 cache hits for signed nodes, and post-transfer SHA-256 payload binding on cache misses.
-* **Motivation:** Earlier drafts of signed publication carried only the ECDSA P-256 signature. Without the logical definition digest, the server had to receive the definition before it could verify the signature.
-* **Protocol & Specification Changes (`../apx/specifications/protocols/remotefile1_1.md`):**
-  * Extend `RMF_CMD_PUBLISH_SIGNED_FILE` (`21`) and `RMF_CMD_PUBLISH_SIGNED_COMPRESSED_FILE` (`23`) to carry `DigestData` (`UINT8[32]`, SHA-256 of the logical uncompressed definition) alongside `SignatureType` and `SignatureData[64]`.
-  * Update the "Definition Cache Interaction" and "Signed File Verification Flow" sections of `remotefile1_1.md` to allow pre-transfer signature verification and zero-transfer cache hits for signed nodes.
-* **Server Verification & Cache Flow (`c-apx`):**
-  * On receiving a signed publication, verify `ECDSA_Verify(trusted_pubkey, advertised_sha256, signature)` immediately against configured `trusted_keys` **before** opening the file or allocating transfer buffers (rejecting invalid/untrusted signatures immediately with `APX_SIGNATURE_VERIFICATION_ERROR`).
-  * If verified and server caching is enabled, look up the matching entry by `(node_name, advertised_sha256)`, check logical size and entry integrity as described in the [cache design](docs/design/node_definition_cache.rst), and skip `FILE_OPEN` on a hit.
-  * On a cache miss, open and transfer (and decompress if compressed), verify `SHA-256(received_bytes) == advertised_sha256` (binding the transferred payload to the already-verified signature), compile, and store in cache.
-* **Client & Tests:**
-  * Update `rmf_encode_publish_signed_file_cmd`, `rmf_decode_publish_signed_file_cmd`, `rmf_encode_publish_signed_compressed_file_cmd`, and `rmf_decode_publish_signed_compressed_file_cmd` in `apx_core/src/remotefile.c` (clients already compute SHA-256 in `create_definition_file_info()`).
-  * Update unit and integration tests (`testsuite_remotefile.c`, `test_server_signed_nodes.py`, `test_apx_node_compressed.py`, `test_server_node_cache.py`) to verify pre-transfer signature rejection, cache hits for signed plain/compressed nodes, and key-revocation rejection on cached entries.
-
-## 26. Verify and Harden Multi-Node Client Support End-to-End (Completed)
-
-* **Status:** Completed. Audited and hardened `apx_core` for multi-node connections (rejected duplicate client node names in `node_manager.c`, scoped `file_manager.receiver` resets to the active file address, converted server duplicate-node publication into an isolated `RMF_CMD_NACK_MSG` (`APX_NODE_ALREADY_EXISTS_ERROR`), freed previous connections and cleared stale file pointers on client reconnect, and fixed `apx_node_instance_clear_connector_table()` to clear all provide ports); extended `app/apx_node` to accept multiple `.apx` files with startup ambiguity warnings and safe write-ignoring for colliding provide-port names while preserving require-port output formatting; updated `docs/apps/apx_node.rst`; added C unit tests (`testsuite_client.c`, `testsuite_server.c`) and comprehensive end-to-end integration tests (`tests/test_multi_node_client.py`) verified under ASan, TSan, clang-tidy, and pytest.
-* **Audit Single-Node Assumptions (`apx_core`):**
-  * Review `apx_core/src/client.c`, `apx_core/src/client_connection.c`, `apx_core/src/server_connection.c`, `apx_core/src/node_manager.c`, and `apx_core/src/file_manager.c` for any single-node assumptions in RMF file address allocation, definition/data transfer sequencing, `last_attached_node` tracking, and `RMF_CMD_NACK_MSG` error handling.
-  * Verify that rejecting one invalid node on a multi-node connection (e.g. parse error, invalid signature, or checksum mismatch) cleans up only that node without corrupting or wedging sibling valid nodes on the same connection.
-* **Test Harness / Client Coverage:**
-  * Determine whether `app/apx_node` should remain single-node or optionally accept multiple `.apx` files, and add a reusable multi-node client fixture (Python RemoteFile client and/or C test client binary) for integration tests.
-* **End-to-End Integration & Unit Tests (`tests/test_multi_node_client.py` + `apx_core/test/`):**
-  * **Multi-Node Publication:** One client connection publishing 2+ nodes (`NodeA`, `NodeB`, …) with distinct `.apx`/`.out`/`.in` files over TCP and UNIX domain sockets, verifying clean compilation, initial data exchange, and server state.
-  * **Inter-Client Routing:** External peer clients exchanging signals with different nodes hosted on the same multi-node client connection.
-  * **Intra-Client Routing:** Signals routed from `NodeA` (provide port) to `NodeB` (require port) hosted on the *same* client connection through `apx-server`, verifying live updates without deadlocks or dropped `.in` writes.
-  * **RMFP 1.1 Feature Interactions:** Multi-node publication with compressed definitions, ECDSA-signed definitions, and L1/L2 server definition caching (including mixed cache hits/misses and single-node NACK isolation).
-  * **Lifecycle, Teardown & Diagnostics:** Clean disconnect and reconnect of a multi-node client removes and re-establishes all hosted nodes and port connections accurately in `apx-server`, `apx-mon`, and `apx-log`.
-* **Acceptance Criteria:**
-  * All multi-node client C unit tests and `pytest` integration tests pass with zero errors, zero memory leaks, and zero data races under `clang-test`, `clang-asan`, `clang-tsan`, `clang-tidy`, and `pytest -v -n auto`.
-
----
-
 # Release v0.6.0 (Planned Phase)
 
-These specification conformance and protocol features are deferred until after `v0.4.0`.
+The main focus is support for generated APX nodes and embedded APX-ES targets. This release also includes deferred specification conformance and protocol work.
 
-## 1. Implement Support for Unequal Dynamic-Array Capacities in Matching and Routing
+## 1. Implement support for generated APX nodes via py-apx v0.5.x
+
+The py-apx toolchain will be able to generate serializaton/deserialization source code for APX nodes.
+Update c-apx so that it supports APX nodes generated by py-apx.
+
+* A py-apx generated node uses only compiled C sources.
+  * Does not depend on virtual machine or byte-code
+  * Using heap-memory is allowed
+* Optionally supports compressed APX definition (generated directly from py-apx)
+* Optionally supports signed APX nodes (generated directly from py-apx)
+
+## 2. Reimplement APX-ES for embedded targets
+
+Implement support for embedded APX nodes with small memory footprint.
+
+* Select a subset of APX IDL v1.3 to support for embedded targets.
+* Use py-apx v0.5.x to generate the source code for the APX node.
+* Reimplement APX-ES (APX for Embedded Systems) in c-apx v0.5.x.
+  * Does not depend on virtual machine or byte-code
+  * No heap memory used
+* Optionally supports compressed APX definition (generated directly from py-apx)
+* Optionally supports signed APX nodes (generated directly from py-apx)
+
+## 3. Implement Support for Unequal Dynamic-Array Capacities in Matching and Routing
 
 * Implement IDL v1.3 capacity-aware dynamic-array matching (`B[n*]` -> `B[m*]` allowed when `m >= n`, rejected when `m < n`) rather than erasing capacities to `[*]` in normalized signatures (`apx_core/src/data_element.c`, `apx_core/src/port_signature_map.c`, `apx_core/src/port_signature_map_entry.c`).
 * Update initial and live port routing (`apx_core/src/node_instance.c`) to translate across different maximum capacities, length-prefix widths (including capacities crossing the 255/256 boundary), and maximum-slot layouts (including nested records).
 * Add unit and integration tests covering equal, oversized-receiver (valid), and undersized-receiver (rejected at matching) dynamic arrays.
 
-## 2. Implement End-to-End Support for Queued Ports (`Q[n]`)
+## 4. Implement End-to-End Support for Queued Ports (`Q[n]`)
 
-* Remove the temporary `v0.4.0` rejection (Release `v0.4.0`, Item 24) once end-to-end queued port execution is implemented and tested.
+* Remove the current `APX_NOT_IMPLEMENTED_ERROR` rejection of definitions declaring queued ports, including when restoring compiled definitions from cache, once end-to-end queued port execution is implemented and tested.
 * Implement VM serialization/deserialization queue handling (`apx_core/src/vm.c`, `apx_core/src/serializer.c`, `apx_core/src/deserializer.c`), proper queue initialization (`apx_core/src/node_manager.c`), and queued provide/require port routing (`apx_core/src/node_instance.c`) in conformance with APX IDL v1.3 and VM serialization rules.
 * Add comprehensive unit and multi-node integration tests covering queue capacity limits, wrap/full behavior, initialization, and routing.
 
-## 3. Implement `NumHeader16` (`Message-Size: 16`) Framing Support
+## 5. Implement `NumHeader16` (`Message-Size: 16`) Framing Support
 
-* Remove the temporary `v0.4.0` rejection (Release `v0.4.0`, Item 24) once 16-bit message framing is wired through transport paths.
+* Remove the current `APX_NOT_IMPLEMENTED_ERROR` rejection of `Message-Size: 16` / `NumHeader-Format: 16` greeting negotiation once 16-bit framing works end to end.
 * Dispatch server message reception (and verify client transmit/receive paths) according to the negotiated `num_header_size` (`2` vs. `4` bytes) in `apx_core/src/server_connection.c` instead of unconditionally calling `numheader_decode32()`.
 * Add tests exercising multi-byte (>127 byte) NumHeader16 payloads end-to-end.
 
-## 4. Implement `FileRevoke` File Unmapping and Node Teardown Lifecycle
+## 6. Implement `FileRevoke` File Unmapping and Node Teardown Lifecycle
 
 * Implement full `FileRevoke` handling in `apx_core/src/file_manager.c` to unmap revoked remote files cleanly from the file map instead of leaving mappings behind (`APX_FILE_CREATE_ERROR` on re-publication).
 * Implement safe node instance teardown, routing disconnection, and listener lifetime cleanup when a remote `.apx` or `.out` file is revoked.
