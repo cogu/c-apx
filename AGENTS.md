@@ -8,7 +8,7 @@ Project context, architectural knowledge, coding conventions, and developer work
 
 `c-apx` is the C reference implementation of [APX](https://github.com/cogu/apx) (AUTOSAR Port eXchange), a lightweight, low-latency streaming IPC and network middleware for automotive signals and embedded systems.
 
-* **Target Version**: `v0.3.x` (Master branch / development).
+* **Current Release Line**: `v0.4.x` (`master`).
 * **Language Standard**: Strict C99 (`set(CMAKE_C_STANDARD 99)`).
 * **Role in APX Ecosystem**: Reference implementation of APX; implements both client runtimes and the only APX server daemon (`apx-server`). Other implementations (Python, C++) only implement client runtimes.
 * **Specification Support**: Conforms to APX IDL v1.3 and APX VM v2.1.
@@ -16,8 +16,7 @@ Project context, architectural knowledge, coding conventions, and developer work
 
 ## About versions
 
-c-apx v0.3.x is still in active development and there are currently no one else using it. It's OK to make changes and not worry about backwards
-compatibility.
+c-apx v0.4.x is the current mainline release following the v0.3.x alpha series. Planned work is tracked in [Backlog.md](Backlog.md).
 
 c-apx v0.2.9 (the maintenance branch) is used in production. That version has many different users and we should be careful when making changes to it.
 
