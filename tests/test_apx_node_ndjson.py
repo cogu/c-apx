@@ -49,10 +49,13 @@ def test_apx_node_ndjson_stream_multiple_lines(apx_server: ApxServerInstance, sp
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
         client.connect(sender.bind_path)
         client.sendall(b'{"VehicleSpeed": 40}\n{"VehicleSpeed": 50}\n{"VehicleSpeed": 60}\n')
-
-    assert listener.wait_for_output('"VehicleSpeed": 60', timeout=3.0), (
-        f"Listener did not output '\"VehicleSpeed\": 60'.\nOutput:\n{listener.output}"
-    )
+        assert listener.wait_for_output('"VehicleSpeed": 60', timeout=3.0), (
+            f"Listener did not output '\"VehicleSpeed\": 60'.\nOutput:\n{listener.output}"
+        )
+        sender.stop()
+        assert sender.process.returncode == 0, sender.stderr
+        client.settimeout(3.0)
+        assert client.recv(1) == b""
 
 
 def test_apx_node_ndjson_crlf(apx_server: ApxServerInstance, spawn_apx_node):

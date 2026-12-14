@@ -88,12 +88,13 @@ void json_server_connection_delete(json_server_connection_t *self)
 
 void json_server_connection_vdelete(void *arg) { json_server_connection_delete((json_server_connection_t *)arg); }
 
-void json_server_connection_start(json_server_connection_t *self)
+msocket_error_t json_server_connection_start(json_server_connection_t *self)
 {
-  if (self != NULL)
+  if (self == NULL)
   {
-    msocket_start_io(self->msocket);
+    return MSOCKET_INVALID_ARGUMENT_ERROR;
   }
+  return msocket_start_io(self->msocket);
 }
 
 

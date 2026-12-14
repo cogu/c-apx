@@ -36,6 +36,6 @@ void json_server_connection_destroy(json_server_connection_t *self);
 json_server_connection_t *json_server_connection_new(msocket_t *msocket, struct apx_connection_tag *apx_connection);
 void json_server_connection_delete(json_server_connection_t *self);
 void json_server_connection_vdelete(void *arg);
-void json_server_connection_start(json_server_connection_t *self);
+msocket_error_t json_server_connection_start(json_server_connection_t *self);
 
 #endif // MESSAGE_SERVER_CONNECTION_H
