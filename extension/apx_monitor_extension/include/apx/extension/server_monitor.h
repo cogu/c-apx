@@ -83,6 +83,7 @@ void apx_server_monitor_vdelete(void *arg);
 
 apx_error_t apx_server_monitor_configure(apx_server_monitor_t *self, dtl_hv_t *config);
 apx_error_t apx_server_monitor_start(apx_server_monitor_t *self);
+void apx_server_monitor_stop_accepting(apx_server_monitor_t *self);
 void apx_server_monitor_stop(apx_server_monitor_t *self);
 
 int32_t apx_server_monitor_num_sessions(apx_server_monitor_t *self);

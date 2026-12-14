@@ -113,6 +113,14 @@ apx_error_t apx_tls_server_start(
   return APX_NO_ERROR;
 }
 
+void apx_tls_server_stop_accepting(apx_tls_server_t *self)
+{
+  if (self != NULL && self->is_tcp_server_started)
+  {
+    msocket_server_stop_accepting(&self->tcp_server);
+  }
+}
+
 void apx_tls_server_stop(apx_tls_server_t *self)
 {
   if (self != NULL && self->is_tcp_server_started)

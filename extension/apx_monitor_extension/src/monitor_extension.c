@@ -28,6 +28,7 @@ static const char *const m_config_keys[] = {"enabled", "socket-file", "unix-file
 //////////////////////////////////////////////////////////////////////////////
 static apx_error_t init(struct apx_server_tag *apx_server, dtl_dv_t *config);
 static void shutdown(void);
+static void stop_accepting(void);
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE VARIABLES
@@ -39,7 +40,7 @@ static apx_server_monitor_t *m_instance = NULL;
 //////////////////////////////////////////////////////////////////////////////
 apx_error_t apx_monitor_extension_register(struct apx_server_tag *apx_server, dtl_dv_t *config)
 {
-  apx_server_extension_handler_t handler = {init, shutdown, NULL};
+  apx_server_extension_handler_t handler = {init, shutdown, stop_accepting};
   return apx_server_add_extension(apx_server, "MONITOR", &handler, config);
 }
 
@@ -133,11 +134,12 @@ static apx_error_t init(struct apx_server_tag *apx_server, dtl_dv_t *config)
   return APX_NO_ERROR;
 }
 
+static void stop_accepting(void) { apx_server_monitor_stop_accepting(m_instance); }
+
 static void shutdown(void)
 {
   if (m_instance != NULL)
   {
-    apx_server_monitor_stop(m_instance);
     apx_server_monitor_delete(m_instance);
     m_instance = NULL;
   }

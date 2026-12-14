@@ -48,6 +48,7 @@ void apx_tls_server_delete(apx_tls_server_t *self);
 
 apx_error_t apx_tls_server_start(
   apx_tls_server_t *self, uint16_t tcp_port, const msocket_tls_config_t *tls_config, const char *tag);
+void apx_tls_server_stop_accepting(apx_tls_server_t *self);
 void apx_tls_server_stop(apx_tls_server_t *self);
 
 #if defined(__GNUC__) || defined(__clang__)

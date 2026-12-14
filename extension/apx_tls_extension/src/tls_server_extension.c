@@ -118,19 +118,12 @@ static apx_error_t apx_tls_server_extension_init(struct apx_server_tag *apx_serv
   return APX_NO_ERROR;
 }
 
-static void apx_tls_server_extension_stop_accepting(void)
-{
-  if (m_instance != NULL)
-  {
-    apx_tls_server_stop(m_instance);
-  }
-}
+static void apx_tls_server_extension_stop_accepting(void) { apx_tls_server_stop_accepting(m_instance); }
 
 static void apx_tls_server_extension_shutdown(void)
 {
   if (m_instance != NULL)
   {
-    apx_tls_server_stop(m_instance);
     apx_tls_server_delete(m_instance);
     m_instance = NULL;
   }

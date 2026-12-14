@@ -355,6 +355,23 @@ apx_error_t apx_server_monitor_start(apx_server_monitor_t *self)
   return APX_NO_ERROR;
 }
 
+void apx_server_monitor_stop_accepting(apx_server_monitor_t *self)
+{
+  if (self != NULL)
+  {
+#ifndef _WIN32
+    if (self->is_unix_started)
+    {
+      msocket_server_stop_accepting(&self->unix_server);
+    }
+#endif
+    if (self->is_tcp_started)
+    {
+      msocket_server_stop_accepting(&self->tcp_server);
+    }
+  }
+}
+
 void apx_server_monitor_stop(apx_server_monitor_t *self)
 {
   if (self != NULL)

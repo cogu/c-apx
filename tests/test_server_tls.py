@@ -154,8 +154,9 @@ def test_tls_server_mtls_rejected_without_cert(tmp_path: Path, apx_server_bin: s
         proc.wait(timeout=3.0)
 
 
-def test_tls_server_rmfp_greeting_exchange(tmp_path: Path, apx_server_bin: str):
-    """Test full RemoteFile protocol greeting exchange over TLS transport."""
+@pytest.mark.parametrize("monitor", [False, True], ids=["operational", "monitor"])
+def test_tls_server_shutdown_with_open_connections(tmp_path: Path, apx_server_bin: str, monitor: bool):
+    """Keep an established TLS connection and a pending handshake open during shutdown."""
     repo_root = Path(__file__).resolve().parent.parent
     certs_dir = repo_root / "tests" / "certs"
     ca_cert = str(certs_dir / "ca_cert.pem")
@@ -163,21 +164,24 @@ def test_tls_server_rmfp_greeting_exchange(tmp_path: Path, apx_server_bin: str):
     server_key = str(certs_dir / "server_key.pem")
 
     port = find_free_port()
-    config = {
-        "tls-server-extension": {
-            "tcp-port": port,
-            "server-cert": server_cert,
-            "server-key": server_key,
-            "ca-cert": ca_cert,
-            "require-client-cert": False,
-            "tag": "TLS-Greeting"
-        }
+    tls = {
+        "server-cert": server_cert,
+        "server-key": server_key,
+        "ca-cert": ca_cert,
+        "require-client-cert": False,
     }
+    if monitor:
+        config = {"monitor-extension": {"tcp-port": port, "tls": tls}}
+    else:
+        config = {"tls-server-extension": {"tcp-port": port, **tls}}
 
     proc = run_tls_server(tmp_path, apx_server_bin, config)
     try:
         ctx = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=ca_cert)
-        with socket.create_connection(("127.0.0.1", port), timeout=3.0) as sock:
+        with (
+            socket.create_connection(("127.0.0.1", port), timeout=3.0),
+            socket.create_connection(("127.0.0.1", port), timeout=3.0) as sock,
+        ):
             with ctx.wrap_socket(sock, server_hostname="localhost") as ssock:
                 greeting = b"RMFP/1.1\nMessage-Size: 32\n\n"
                 ssock.sendall(bytes([len(greeting)]) + greeting)
@@ -200,9 +204,14 @@ def test_tls_server_rmfp_greeting_exchange(tmp_path: Path, apx_server_bin: str):
 
                 # Server replies with RMF_CMD_ACCEPT_HEADER (opcode 20 = 0x14)
                 assert resp[:8] == b"\xbf\xff\xfc\x00\x14\x00\x00\x00"
+
+                proc.terminate()
+                _, stderr = proc.communicate(timeout=3.0)
+                assert proc.returncode == 0, stderr.decode("utf-8", errors="replace")
     finally:
-        proc.terminate()
-        proc.wait(timeout=3.0)
+        if proc.poll() is None:
+            proc.kill()
+            proc.communicate()
 
 
 def test_apx_node_connect_tls_server(tmp_path: Path, apx_server_bin: str, apx_node_bin: str):

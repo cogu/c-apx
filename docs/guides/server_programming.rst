@@ -116,8 +116,13 @@ or IPC mechanisms) and logging targets without modifying upstream APX core code.
 1. Implement Lifecycle Handlers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Every extension implements an initialization function and a shutdown function, and may optionally provide callbacks
-for supported configuration keys and minimum configuration validation:
+Every extension implements an initialization function and a shutdown function.
+Listener extensions can also provide ``stop_accepting``. The server calls
+this hook before stopping connections, so it must quiesce the listener
+without destroying state still used by accepted connections. Release that
+state in ``shutdown``, after connection I/O has stopped. Extensions may
+also provide callbacks for supported configuration keys and minimum
+configuration validation:
 
 .. code-block:: c
 
