@@ -89,6 +89,12 @@ The layout is:
    corruption; it is separate from the source definition digest and is not
    a signature.
 
+Bump ``APXC_COMPILER_ABI_VERSION`` whenever a change makes cached port
+signatures, port layouts, or packed initial values incompatible with a
+fresh compilation, even if the ``.apxc`` byte layout is unchanged. For
+example, a change to dynamic-array signature normalization invalidates the
+old compiled signatures without invalidating the cached source text.
+
 The codec checks compatibility, identity and size binding, section bounds,
 and payload consistency before using an entry. The server does not load the
 optional VM programs when restoring a node for routing. Normal server
