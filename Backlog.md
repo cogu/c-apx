@@ -11,8 +11,9 @@ The focus of v0.5.0 is adding hosted static APX node support to `apx_core`, vali
 
 See [Static APX Nodes and Client Library Packaging](design/static_nodes_spec.md) for the full design proposal.
 
-## 1. Implement Hosted Static Node Runtime Support in `apx_core`
+## 1. Implement Hosted Static Node Runtime Support in `apx_core` (Completed)
 
+* **Status:** Completed. Implemented `const` definition buffer borrowing, parent linkage, and connection-count clearing in `apx_core/src/node_data.c`; added `apx_core/include/apx/static_node.h` and `apx_core/src/static_node.c` (`apx_static_node_desc_t`, `apx_static_node_handlers_t`, $O(\log N)$ partition binary search, and read/write/connection/count facade helpers); added static-node mode, precomputed digest/compressed/signed definition publication, and lock-free `.in`/`.cin`/`.cout` dispatch in `apx_core/src/node_instance.c`; added lazy parser/compiler/stream initialization in `apx_core/src/node_manager.c` and `apx_client_attach_static_node()` in `apx_core/src/client.c`; and verified with C unit and concurrency tests (`testsuite_static_node.c`, `testsuite_node_data.c`) across `clang-test`, `clang-test-miniz`, `clang-tidy`, `clang-asan`, and `clang-tsan`.
 * **Design Proposal**: [design/static_nodes_spec.md](design/static_nodes_spec.md#3-architectural-analysis-of-node_data-vs-node_instance)
 * Clean up `apx_node_data_t` (`apx_core/include/apx/node_data.h`, `apx_core/src/node_data.c`) to support `const` read-only definition buffers cleanly and wire `node_data->parent`.
 * Add a static-node construction path (`apx_node_instance_new_static`) and thin runtime facade (`apx/static_node.h`) backed by an immutable `const apx_static_node_desc_t` and `apx_static_node_handlers_t`:

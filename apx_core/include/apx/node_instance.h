@@ -27,6 +27,7 @@
 #include "apx/port_instance.h"
 #include "apx/program.h"
 #include "apx/remotefile.h"
+#include "apx/static_node.h"
 #include "apx/types.h"
 #ifdef _WIN32
 # ifndef WIN32_LEAN_AND_MEAN
@@ -71,7 +72,12 @@ typedef struct apx_node_instance_tag
   uint8_t *provide_port_init_data; // Calculated init data for providePorts
   apx_node_data_t *node_data; // All dynamic data in a node, things that change during runtime (strong reference)
   uint8_t *compressed_definition_data;
+  uint8_t const *const_compressed_definition_data;
   apx_size_t compressed_definition_size;
+  apx_size_t uncompressed_definition_size;
+  uint16_t const *static_require_offsets_u16;
+  uint32_t const *static_require_offsets_u32;
+  apx_static_node_handlers_t static_handlers;
   apx_port_connector_list_t
     *connector_table; // Array of apx_port_connector_list_t; Length of array: info->numProvidePorts. Created using a
  // single malloc. Only used in server mode.
@@ -85,6 +91,8 @@ typedef struct apx_node_instance_tag
   apx_data_state_t definition_data_state;
   apx_data_state_t require_port_data_state;
   apx_data_state_t provide_port_data_state;
+  apx_data_state_t provide_port_count_data_state;
+  apx_data_state_t require_port_count_data_state;
   struct apx_node_manager_tag *parent;
   struct apx_server_tag *server; // Only used in APX_SERVER_MODE
   apx_file_t *definition_file; // Weak reference
@@ -100,6 +108,7 @@ typedef struct apx_node_instance_tag
   bool server_files_published;
   bool require_ports_connected;
   bool signature_preverified;
+  bool is_static;
   apx_cache_hit_type_t cache_hit_type;
   uint64_t definition_memory_reservation;
   uint32_t batch_depth;
@@ -184,7 +193,15 @@ struct apx_server_tag *apx_node_instance_get_server(apx_node_instance_t const *s
 apx_file_t *apx_node_instance_get_definition_file(apx_node_instance_t const *self);
 apx_port_instance_t *apx_node_instance_find_port_by_name(apx_node_instance_t const *self, char const *name);
 apx_error_t apx_node_instance_write_provide_port_data(
-  apx_node_instance_t *self, apx_size_t offset, uint8_t *data, apx_size_t size);
+  apx_node_instance_t *self, apx_size_t offset, uint8_t const *data, apx_size_t size);
+
+// Static Node API
+apx_error_t apx_node_instance_create_static_node(
+  apx_static_node_desc_t const *desc, apx_static_node_handlers_t const *handlers, apx_node_instance_t **out_node);
+bool apx_node_instance_is_static(apx_node_instance_t const *self);
+bool apx_node_instance_has_compressed_definition(apx_node_instance_t const *self);
+bool apx_node_instance_is_client_connected(apx_node_instance_t const *self);
+void apx_node_instance_on_client_disconnected(apx_node_instance_t *self);
 
 // FileNotificationHandler API
 apx_error_t apx_node_instance_vfile_open_notify(void *arg, apx_file_t *file);

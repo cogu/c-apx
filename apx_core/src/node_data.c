@@ -41,25 +41,30 @@ apx_error_t apx_node_data_create(apx_node_data_t *self, apx_node_data_buffers_t 
 {
   if (self != NULL)
   {
+    self->parent = NULL;
     if (buffers != NULL)
     {
       self->is_weak_ref = true;
-      self->definition_data = buffers->definition_data;
+      self->definition_data = NULL;
+      self->const_definition_data = buffers->definition_data;
       self->require_port_data = buffers->require_port_data;
       self->provide_port_data = buffers->provide_port_data;
-      self->definition_data_size = buffers->definition_data_size;
+      self->definition_data_size = (buffers->definition_data != NULL) ? buffers->definition_data_size : 0u;
       self->require_port_data_size = buffers->require_port_data_size;
       self->provide_port_data_size = buffers->provide_port_data_size;
       self->require_port_connection_count = buffers->require_port_connection_count;
       self->provide_port_connection_count = buffers->provide_port_connection_count;
       self->num_require_ports = buffers->num_require_ports;
       self->num_provide_ports = buffers->num_provide_ports;
+      self->checksum_type = RMF_DIGEST_TYPE_NONE;
+      memset(&self->checksum_data[0], 0, sizeof(self->checksum_data));
       apx_node_data_set_checksum_data(self, buffers->checksum_type, &buffers->checksum_data[0]);
     }
     else
     {
       self->is_weak_ref = false;
       self->definition_data = NULL;
+      self->const_definition_data = NULL;
       self->require_port_data = NULL;
       self->provide_port_data = NULL;
       self->definition_data_size = 0u;
@@ -75,38 +80,41 @@ apx_error_t apx_node_data_create(apx_node_data_t *self, apx_node_data_buffers_t 
 #ifndef APX_EMBEDDED
     MUTEX_INIT(self->lock);
 #endif
+    return APX_NO_ERROR;
   }
-  return APX_NO_ERROR;
+  return APX_INVALID_ARGUMENT_ERROR;
 }
 
 void apx_node_data_destroy(apx_node_data_t *self)
 {
-  if ((self != NULL))
+  if (self != NULL)
   {
 #ifndef APX_EMBEDDED
     if (!self->is_weak_ref)
     {
-      if (self->definition_data != 0)
+      if (self->definition_data != NULL)
       {
         free(self->definition_data);
       }
-      if (self->require_port_data != 0)
+      if (self->require_port_data != NULL)
       {
         free(self->require_port_data);
       }
-      if (self->provide_port_data != 0)
+      if (self->provide_port_data != NULL)
       {
         free(self->provide_port_data);
       }
-      if (self->require_port_connection_count != 0)
+      if (self->require_port_connection_count != NULL)
       {
         free(self->require_port_connection_count);
       }
-      if (self->provide_port_connection_count != 0)
+      if (self->provide_port_connection_count != NULL)
       {
         free(self->provide_port_connection_count);
       }
     }
+    self->const_definition_data = NULL;
+    self->parent = NULL;
     MUTEX_DESTROY(self->lock);
 #endif
   }
@@ -187,27 +195,49 @@ apx_error_t apx_node_data_create_definition_data(apx_node_data_t *self, uint8_t 
     }
     if (data_size > 0u)
     {
-      MUTEX_LOCK(self->lock);
-      self->definition_data = (uint8_t *)malloc(data_size);
-      if (self->definition_data == NULL)
+      uint8_t *buf = (uint8_t *)malloc(data_size);
+      if (buf == NULL)
       {
-        MUTEX_UNLOCK(self->lock);
         return APX_MEM_ERROR;
       }
-      self->definition_data_size = data_size;
       if (init_data != NULL)
       {
-        memcpy(self->definition_data, init_data, data_size);
+        memcpy(buf, init_data, data_size);
       }
       else
       {
-        memset(self->definition_data, 0, data_size);
+        memset(buf, 0, data_size);
       }
+      MUTEX_LOCK(self->lock);
+      free(self->definition_data);
+      self->definition_data = buf;
+      self->const_definition_data = NULL;
+      self->definition_data_size = data_size;
       MUTEX_UNLOCK(self->lock);
       return APX_NO_ERROR;
     }
   }
   return APX_INVALID_ARGUMENT_ERROR;
+}
+
+apx_error_t apx_node_data_set_const_definition_data(
+  apx_node_data_t *self, uint8_t const *definition_data, apx_size_t data_size)
+{
+  if ((self == NULL) || ((definition_data == NULL) && (data_size > 0u)) ||
+    ((definition_data != NULL) && (data_size == 0u)))
+  {
+    return APX_INVALID_ARGUMENT_ERROR;
+  }
+  MUTEX_LOCK(self->lock);
+  if (!self->is_weak_ref && (self->definition_data != NULL))
+  {
+    free(self->definition_data);
+  }
+  self->definition_data = NULL;
+  self->const_definition_data = definition_data;
+  self->definition_data_size = data_size;
+  MUTEX_UNLOCK(self->lock);
+  return APX_NO_ERROR;
 }
 
 apx_error_t apx_node_data_replace_definition_data(apx_node_data_t *self, uint8_t const *data, apx_size_t size)
@@ -236,6 +266,7 @@ apx_error_t apx_node_data_replace_definition_data(apx_node_data_t *self, uint8_t
       }
       free(self->definition_data);
       self->definition_data = replacement;
+      self->const_definition_data = NULL;
       self->definition_data_size = size;
       MUTEX_UNLOCK(self->lock);
       return APX_NO_ERROR;
@@ -317,15 +348,24 @@ apx_error_t apx_node_data_create_require_port_data(
 apx_error_t apx_node_data_write_definition_data(
   apx_node_data_t *self, apx_size_t offset, uint8_t const *src, apx_size_t size)
 {
-  if (self != NULL)
+  if ((self != NULL) && ((src != NULL) || (size == 0u)))
   {
     MUTEX_LOCK(self->lock);
-    if (((size_t)offset + size) > self->definition_data_size)
+    if (self->const_definition_data != NULL)
+    {
+      MUTEX_UNLOCK(self->lock);
+      return APX_UNSUPPORTED_ERROR;
+    }
+    if ((self->definition_data == NULL) || (offset > self->definition_data_size) ||
+      (size > (self->definition_data_size - offset)))
     {
       MUTEX_UNLOCK(self->lock);
       return APX_INVALID_ARGUMENT_ERROR;
     }
-    memcpy(self->definition_data + offset, src, size);
+    if (size > 0u)
+    {
+      memcpy(self->definition_data + offset, src, size);
+    }
     MUTEX_UNLOCK(self->lock);
     return APX_NO_ERROR;
   }
@@ -335,15 +375,19 @@ apx_error_t apx_node_data_write_definition_data(
 apx_error_t apx_node_data_write_provide_port_data(
   apx_node_data_t *self, apx_size_t offset, uint8_t const *src, apx_size_t size)
 {
-  if (self != NULL)
+  if ((self != NULL) && ((src != NULL) || (size == 0u)))
   {
     MUTEX_LOCK(self->lock);
-    if (((size_t)offset + size) > self->provide_port_data_size)
+    if ((self->provide_port_data == NULL) || (offset > self->provide_port_data_size) ||
+      (size > (self->provide_port_data_size - offset)))
     {
       MUTEX_UNLOCK(self->lock);
       return APX_INVALID_ARGUMENT_ERROR;
     }
-    memcpy(self->provide_port_data + offset, src, size);
+    if (size > 0u)
+    {
+      memcpy(self->provide_port_data + offset, src, size);
+    }
     MUTEX_UNLOCK(self->lock);
     return APX_NO_ERROR;
   }
@@ -353,15 +397,19 @@ apx_error_t apx_node_data_write_provide_port_data(
 apx_error_t apx_node_data_read_provide_port_data(
   apx_node_data_t *self, apx_size_t offset, uint8_t *dest, apx_size_t size)
 {
-  if (self != NULL)
+  if ((self != NULL) && ((dest != NULL) || (size == 0u)))
   {
     MUTEX_LOCK(self->lock);
-    if (((size_t)offset + size) > self->provide_port_data_size)
+    if ((self->provide_port_data == NULL) || (offset > self->provide_port_data_size) ||
+      (size > (self->provide_port_data_size - offset)))
     {
       MUTEX_UNLOCK(self->lock);
       return APX_INVALID_ARGUMENT_ERROR;
     }
-    memcpy(dest, self->provide_port_data + offset, size);
+    if (size > 0u)
+    {
+      memcpy(dest, self->provide_port_data + offset, size);
+    }
     MUTEX_UNLOCK(self->lock);
     return APX_NO_ERROR;
   }
@@ -371,15 +419,19 @@ apx_error_t apx_node_data_read_provide_port_data(
 apx_error_t apx_node_data_write_require_port_data(
   apx_node_data_t *self, apx_size_t offset, uint8_t const *src, apx_size_t size)
 {
-  if (self != NULL)
+  if ((self != NULL) && ((src != NULL) || (size == 0u)))
   {
     MUTEX_LOCK(self->lock);
-    if (((size_t)offset + size) > self->require_port_data_size)
+    if ((self->require_port_data == NULL) || (offset > self->require_port_data_size) ||
+      (size > (self->require_port_data_size - offset)))
     {
       MUTEX_UNLOCK(self->lock);
       return APX_INVALID_ARGUMENT_ERROR;
     }
-    memcpy(self->require_port_data + offset, src, size);
+    if (size > 0u)
+    {
+      memcpy(self->require_port_data + offset, src, size);
+    }
     MUTEX_UNLOCK(self->lock);
     return APX_NO_ERROR;
   }
@@ -389,15 +441,19 @@ apx_error_t apx_node_data_write_require_port_data(
 apx_error_t apx_node_data_read_require_port_data(
   apx_node_data_t *self, apx_size_t offset, uint8_t *dest, apx_size_t size)
 {
-  if (self != NULL)
+  if ((self != NULL) && ((dest != NULL) || (size == 0u)))
   {
     MUTEX_LOCK(self->lock);
-    if (((size_t)offset + size) > self->require_port_data_size)
+    if ((self->require_port_data == NULL) || (offset > self->require_port_data_size) ||
+      (size > (self->require_port_data_size - offset)))
     {
       MUTEX_UNLOCK(self->lock);
       return APX_INVALID_ARGUMENT_ERROR;
     }
-    memcpy(dest, self->require_port_data + offset, size);
+    if (size > 0u)
+    {
+      memcpy(dest, self->require_port_data + offset, size);
+    }
     MUTEX_UNLOCK(self->lock);
     return APX_NO_ERROR;
   }
@@ -408,7 +464,7 @@ uint8_t const *apx_node_data_get_definition_data(apx_node_data_t const *self)
 {
   if (self != NULL)
   {
-    return self->definition_data;
+    return (self->const_definition_data != NULL) ? self->const_definition_data : self->definition_data;
   }
   return NULL;
 }
@@ -437,12 +493,13 @@ uint8_t *apx_node_data_take_definition_data_snapshot(apx_node_data_t *self)
   {
     uint8_t *snapshot = NULL;
     MUTEX_LOCK(self->lock);
-    if (self->definition_data != NULL)
+    uint8_t const *src = (self->const_definition_data != NULL) ? self->const_definition_data : self->definition_data;
+    if ((src != NULL) && (self->definition_data_size > 0u))
     {
       snapshot = (uint8_t *)malloc(self->definition_data_size);
       if (snapshot != NULL)
       {
-        memcpy(snapshot, self->definition_data, self->definition_data_size);
+        memcpy(snapshot, src, self->definition_data_size);
       }
     }
     MUTEX_UNLOCK(self->lock);
@@ -572,6 +629,23 @@ const uint8_t *apx_node_data_get_checksum_data(apx_node_data_t const *self)
   return NULL;
 }
 
+void apx_node_data_set_parent(apx_node_data_t *self, struct apx_node_instance_tag *parent)
+{
+  if (self != NULL)
+  {
+    self->parent = parent;
+  }
+}
+
+struct apx_node_instance_tag *apx_node_data_get_parent(apx_node_data_t const *self)
+{
+  if (self != NULL)
+  {
+    return self->parent;
+  }
+  return NULL;
+}
+
 #ifndef APX_EMBEDDED
 apx_error_t apx_node_data_create_require_port_connection_count_buffer(
   apx_node_data_t *self, apx_size_t num_require_ports)
@@ -652,36 +726,55 @@ apx_size_t apx_node_data_require_port_connection_count_data_size(apx_node_data_t
   return 0u;
 }
 
-apx_port_count_t apx_node_data_get_provide_port_connection_count(apx_node_data_t *self, apx_port_id_t port_id)
+apx_port_count_t apx_node_data_get_provide_port_connection_count(apx_node_data_t const *self, apx_port_id_t port_id)
 {
   if (self != NULL)
   {
+    apx_node_data_t *mutable_self = (apx_node_data_t *)self;
     apx_port_count_t count = 0u;
-    MUTEX_LOCK(self->lock);
+    MUTEX_LOCK(mutable_self->lock);
     if ((self->provide_port_connection_count != NULL) && (port_id < self->num_provide_ports))
     {
       count = self->provide_port_connection_count[port_id];
     }
-    MUTEX_UNLOCK(self->lock);
+    MUTEX_UNLOCK(mutable_self->lock);
     return count;
   }
   return 0u;
 }
 
-apx_port_count_t apx_node_data_get_require_port_connection_count(apx_node_data_t *self, apx_port_id_t port_id)
+apx_port_count_t apx_node_data_get_require_port_connection_count(apx_node_data_t const *self, apx_port_id_t port_id)
 {
   if (self != NULL)
   {
+    apx_node_data_t *mutable_self = (apx_node_data_t *)self;
     apx_port_count_t count = 0u;
-    MUTEX_LOCK(self->lock);
+    MUTEX_LOCK(mutable_self->lock);
     if ((self->require_port_connection_count != NULL) && (port_id < self->num_require_ports))
     {
       count = self->require_port_connection_count[port_id];
     }
-    MUTEX_UNLOCK(self->lock);
+    MUTEX_UNLOCK(mutable_self->lock);
     return count;
   }
   return 0u;
+}
+
+void apx_node_data_clear_port_connection_counts(apx_node_data_t *self)
+{
+  if (self != NULL)
+  {
+    MUTEX_LOCK(self->lock);
+    if ((self->provide_port_connection_count != NULL) && (self->num_provide_ports > 0u))
+    {
+      memset(self->provide_port_connection_count, 0, self->num_provide_ports * sizeof(apx_port_count_t));
+    }
+    if ((self->require_port_connection_count != NULL) && (self->num_require_ports > 0u))
+    {
+      memset(self->require_port_connection_count, 0, self->num_require_ports * sizeof(apx_port_count_t));
+    }
+    MUTEX_UNLOCK(self->lock);
+  }
 }
 
 apx_error_t apx_node_data_set_provide_port_connection_count(

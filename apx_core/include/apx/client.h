@@ -109,6 +109,8 @@ void apx_client_attach_connection(apx_client_t *self, apx_client_connection_t *c
 apx_client_connection_t *apx_client_get_connection(apx_client_t *self);
 
 apx_error_t apx_client_build_node(apx_client_t *self, const char *definition_text);
+apx_error_t apx_client_attach_static_node(apx_client_t *self, apx_static_node_desc_t const *desc,
+  apx_static_node_handlers_t const *handlers, apx_node_instance_t **out_node);
 int32_t apx_client_get_error_line(apx_client_t *self);
 int32_t apx_client_get_error_column(apx_client_t const *self);
 adt_str_t *apx_client_format_parse_error(apx_client_t const *self, char const *file_name);

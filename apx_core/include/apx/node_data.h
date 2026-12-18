@@ -36,7 +36,7 @@ struct apx_port_instance_tag;
 
 typedef struct apx_node_data_buffers_tag
 {
-  uint8_t *definition_data;
+  uint8_t const *definition_data;
   uint8_t *provide_port_data;
   uint8_t *require_port_data;
   apx_size_t definition_data_size;
@@ -53,6 +53,7 @@ typedef struct apx_node_data_buffers_tag
 typedef struct apx_node_data_tag
 {
   uint8_t *definition_data;
+  uint8_t const *const_definition_data;
   uint8_t *require_port_data;
   uint8_t *provide_port_data;
   apx_size_t definition_data_size;
@@ -87,6 +88,8 @@ apx_size_t apx_node_data_require_port_data_size(apx_node_data_t const *self);
 apx_size_t apx_node_data_num_provide_ports(apx_node_data_t const *self);
 apx_size_t apx_node_data_num_require_ports(apx_node_data_t const *self);
 apx_error_t apx_node_data_create_definition_data(apx_node_data_t *self, uint8_t const *init_data, apx_size_t data_size);
+apx_error_t apx_node_data_set_const_definition_data(
+  apx_node_data_t *self, uint8_t const *definition_data, apx_size_t data_size);
 apx_error_t apx_node_data_replace_definition_data(apx_node_data_t *self, uint8_t const *data, apx_size_t size);
 apx_error_t apx_node_data_create_provide_port_data(
   apx_node_data_t *self, apx_size_t num_ports, uint8_t const *init_data, apx_size_t data_size);
@@ -115,6 +118,8 @@ void apx_node_data_set_checksum_data(
   apx_node_data_t *self, rmf_digest_type_t checksum_type, uint8_t const *checksum_data);
 rmf_digest_type_t apx_node_data_get_checksum_type(apx_node_data_t const *self);
 const uint8_t *apx_node_data_get_checksum_data(apx_node_data_t const *self);
+void apx_node_data_set_parent(apx_node_data_t *self, struct apx_node_instance_tag *parent);
+struct apx_node_instance_tag *apx_node_data_get_parent(apx_node_data_t const *self);
 
 
 ////////////////// Port Connection Count API //////////////////
@@ -126,8 +131,9 @@ apx_error_t apx_node_data_create_provide_port_connection_count_buffer(
 #endif
 apx_size_t apx_node_data_provide_port_connection_count_data_size(apx_node_data_t const *self);
 apx_size_t apx_node_data_require_port_connection_count_data_size(apx_node_data_t const *self);
-apx_port_count_t apx_node_data_get_require_port_connection_count(apx_node_data_t *self, apx_port_id_t port_id);
-apx_port_count_t apx_node_data_get_provide_port_connection_count(apx_node_data_t *self, apx_port_id_t port_id);
+apx_port_count_t apx_node_data_get_require_port_connection_count(apx_node_data_t const *self, apx_port_id_t port_id);
+apx_port_count_t apx_node_data_get_provide_port_connection_count(apx_node_data_t const *self, apx_port_id_t port_id);
+void apx_node_data_clear_port_connection_counts(apx_node_data_t *self);
 apx_error_t apx_node_data_set_provide_port_connection_count(
   apx_node_data_t *self, apx_port_id_t port_id, apx_port_count_t count);
 apx_error_t apx_node_data_set_require_port_connection_count(

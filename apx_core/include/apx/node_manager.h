@@ -41,9 +41,9 @@ struct apx_node_instance_tag;
 
 typedef struct apx_node_manager_tag
 {
-  apx_parser_t parser;
-  apx_compiler_t compiler;
-  apx_istream_t stream;
+  apx_parser_t *parser;
+  apx_compiler_t *compiler;
+  apx_istream_t *stream;
   adt_hash_t instance_map; // strong references to apx_node_instance objects. Key is the node name, value is of type
  // apx_node_instance_t*
   apx_node_instance_t *last_attached; // weak reference
@@ -65,6 +65,10 @@ void apx_node_manager_delete(apx_node_manager_t *self);
 
 // client-side API (ALso used for unit tests)
 apx_error_t apx_node_manager_build_node(apx_node_manager_t *self, char const *definition_text);
+apx_error_t apx_node_manager_attach_static_node(apx_node_manager_t *self, apx_static_node_desc_t const *desc,
+  apx_static_node_handlers_t const *handlers, apx_node_instance_t **out_node);
+void apx_node_manager_on_client_disconnected(apx_node_manager_t *self);
+bool apx_node_manager_has_dynamic_pipeline(apx_node_manager_t const *self);
 
 // server-side API
 apx_error_t apx_node_manager_init_node_from_file_info(

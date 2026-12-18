@@ -60,6 +60,7 @@ static apx_error_t parse_and_compile_definition(apx_node_manager_t *self, apx_no
 static apx_error_t finalize_restored_node_instance(apx_node_instance_t *node_instance);
 static apx_error_t init_node_instance_from_file_info(
   apx_node_manager_t *self, rmf_file_info_t const *file_info, bool *file_open_request);
+static apx_error_t ensure_dynamic_pipeline(apx_node_manager_t *self);
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE VARIABLES
@@ -79,9 +80,9 @@ void apx_node_manager_create(apx_node_manager_t *self, apx_mode_t mode)
     self->last_attached = NULL;
     self->parent_connection = NULL;
     self->last_error_line = 0;
-    apx_compiler_create(&self->compiler);
-    apx_istream_create(&self->stream);
-    apx_parser_create(&self->parser, &self->stream);
+    self->parser = NULL;
+    self->compiler = NULL;
+    self->stream = NULL;
     adt_hash_create(&self->instance_map, apx_node_instance_vdelete);
     MUTEX_INIT(self->lock);
   }
@@ -91,10 +92,23 @@ void apx_node_manager_destroy(apx_node_manager_t *self)
 {
   if (self != NULL)
   {
-    apx_parser_destroy(&self->parser);
-    apx_istream_destroy(&self->stream);
+    if (self->parser != NULL)
+    {
+      apx_parser_delete(self->parser);
+      self->parser = NULL;
+    }
+    if (self->stream != NULL)
+    {
+      apx_istream_destroy(self->stream);
+      free(self->stream);
+      self->stream = NULL;
+    }
     adt_hash_destroy(&self->instance_map);
-    apx_compiler_destroy(&self->compiler);
+    if (self->compiler != NULL)
+    {
+      apx_compiler_delete(self->compiler);
+      self->compiler = NULL;
+    }
     MUTEX_DESTROY(self->lock);
   }
 }
@@ -130,20 +144,94 @@ apx_error_t apx_node_manager_build_node(apx_node_manager_t *self, char const *de
     {
       return APX_LENGTH_ERROR;
     }
-    apx_error_t result = apx_parser_parse_cstr(&self->parser, definition_text);
+    apx_error_t result = ensure_dynamic_pipeline(self);
+    if (result != APX_NO_ERROR)
+    {
+      return result;
+    }
+    result = apx_parser_parse_cstr(self->parser, definition_text);
     apx_node_t *node = NULL;
     if (result != APX_NO_ERROR)
     {
-      self->last_error_line = apx_parser_get_error_line(&self->parser);
+      self->last_error_line = apx_parser_get_error_line(self->parser);
       return result;
     }
-    node = apx_parser_take_last_node(&self->parser);
+    node = apx_parser_take_last_node(self->parser);
     assert(node != NULL);
     result = create_node_instance(self, node, (uint8_t const *)definition_text, (apx_size_t)definition_size);
     apx_node_delete(node);
     return result;
   }
   return APX_INVALID_ARGUMENT_ERROR;
+}
+
+apx_error_t apx_node_manager_attach_static_node(apx_node_manager_t *self, apx_static_node_desc_t const *desc,
+  apx_static_node_handlers_t const *handlers, apx_node_instance_t **out_node)
+{
+  if (out_node != NULL)
+  {
+    *out_node = NULL;
+  }
+  if ((self == NULL) || (self->mode != APX_CLIENT_MODE) || (desc == NULL))
+  {
+    return APX_INVALID_ARGUMENT_ERROR;
+  }
+  apx_error_t rc = apx_static_node_validate_desc(desc, handlers);
+  if (rc != APX_NO_ERROR)
+  {
+    return rc;
+  }
+  if (apx_node_manager_find(self, desc->name) != NULL)
+  {
+    return APX_NODE_ALREADY_EXISTS_ERROR;
+  }
+  apx_node_instance_t *node_instance = NULL;
+  rc = apx_node_instance_create_static_node(desc, handlers, &node_instance);
+  if (rc != APX_NO_ERROR)
+  {
+    return rc;
+  }
+  MUTEX_LOCK(self->lock);
+  if (adt_hash_value(&self->instance_map, desc->name) != NULL)
+  {
+    MUTEX_UNLOCK(self->lock);
+    apx_node_instance_delete(node_instance);
+    return APX_NODE_ALREADY_EXISTS_ERROR;
+  }
+  adt_hash_set(&self->instance_map, apx_node_instance_get_name(node_instance), (void *)node_instance);
+  apx_node_instance_set_parent(node_instance, self);
+  self->last_attached = node_instance;
+  MUTEX_UNLOCK(self->lock);
+  if (out_node != NULL)
+  {
+    *out_node = node_instance;
+  }
+  return APX_NO_ERROR;
+}
+
+void apx_node_manager_on_client_disconnected(apx_node_manager_t *self)
+{
+  if ((self != NULL) && (self->mode == APX_CLIENT_MODE))
+  {
+    adt_ary_t nodes;
+    adt_ary_create(&nodes, NULL);
+    int32_t const count = apx_node_manager_values(self, &nodes);
+    for (int32_t i = 0; i < count; ++i)
+    {
+      apx_node_instance_t *node = (apx_node_instance_t *)adt_ary_value(&nodes, i);
+      apx_node_instance_on_client_disconnected(node);
+    }
+    adt_ary_destroy(&nodes);
+  }
+}
+
+bool apx_node_manager_has_dynamic_pipeline(apx_node_manager_t const *self)
+{
+  if (self != NULL)
+  {
+    return (self->parser != NULL) && (self->compiler != NULL) && (self->stream != NULL);
+  }
+  return false;
 }
 
 // Server-side API
@@ -673,7 +761,11 @@ int32_t apx_node_manager_get_error_line(apx_node_manager_t *self)
     {
       return self->last_error_line;
     }
-    return apx_parser_get_error_line(&self->parser);
+    if (self->parser == NULL)
+    {
+      return 0;
+    }
+    return apx_parser_get_error_line(self->parser);
   }
   return -1;
 }
@@ -682,11 +774,11 @@ int32_t apx_node_manager_get_error_column(apx_node_manager_t const *self)
 {
   if (self != NULL)
   {
-    if (self->parser.last_error == APX_NO_ERROR)
+    if ((self->parser == NULL) || (self->parser->last_error == APX_NO_ERROR))
     {
       return 0;
     }
-    return apx_parser_get_error_column(&self->parser);
+    return apx_parser_get_error_column(self->parser);
   }
   return -1;
 }
@@ -695,20 +787,20 @@ int32_t apx_node_manager_get_error_offset(apx_node_manager_t const *self)
 {
   if (self != NULL)
   {
-    if (self->parser.last_error == APX_NO_ERROR)
+    if ((self->parser == NULL) || (self->parser->last_error == APX_NO_ERROR))
     {
       return -1;
     }
-    return apx_parser_get_error_offset(&self->parser);
+    return apx_parser_get_error_offset(self->parser);
   }
   return -1;
 }
 
 adt_str_t *apx_node_manager_format_parse_error(apx_node_manager_t const *self, char const *file_name)
 {
-  if (self != NULL)
+  if ((self != NULL) && (self->parser != NULL))
   {
-    return apx_parser_format_error(&self->parser, file_name);
+    return apx_parser_format_error(self->parser, file_name);
   }
   return NULL;
 }
@@ -717,16 +809,20 @@ int32_t apx_node_manager_num_warnings(apx_node_manager_t const *self)
 {
   if (self != NULL)
   {
-    return apx_parser_num_warnings(&self->parser);
+    if (self->parser == NULL)
+    {
+      return 0;
+    }
+    return apx_parser_num_warnings(self->parser);
   }
   return -1;
 }
 
 apx_parser_warning_t const *apx_node_manager_get_warning(apx_node_manager_t const *self, int32_t index)
 {
-  if (self != NULL)
+  if ((self != NULL) && (self->parser != NULL))
   {
-    return apx_parser_get_warning(&self->parser, index);
+    return apx_parser_get_warning(self->parser, index);
   }
   return NULL;
 }
@@ -862,9 +958,11 @@ static void attach_node(apx_node_manager_t *self, apx_node_instance_t *node_inst
     {
       apx_server_take_global_lock(server);
     }
+    MUTEX_LOCK(self->lock);
     adt_hash_set(&self->instance_map, apx_node_instance_get_name(node_instance), (void *)node_instance);
     apx_node_instance_set_parent(node_instance, self);
     self->last_attached = node_instance;
+    MUTEX_UNLOCK(self->lock);
     if (server != NULL)
     {
       apx_server_release_global_lock(server);
@@ -901,7 +999,7 @@ static apx_error_t create_ports_on_node_instance(apx_node_manager_t *self, apx_n
         result = APX_NOT_IMPLEMENTED_ERROR;
         break;
       }
-      pack_program = apx_compiler_compile_port(&self->compiler, port, APX_PACK_PROGRAM, &result);
+      pack_program = apx_compiler_compile_port(self->compiler, port, APX_PACK_PROGRAM, &result);
       if (result != APX_NO_ERROR)
       {
         self->last_error_line = port->line_number;
@@ -933,13 +1031,13 @@ static apx_error_t create_ports_on_node_instance(apx_node_manager_t *self, apx_n
           result = APX_NOT_IMPLEMENTED_ERROR;
           break;
         }
-        pack_program = apx_compiler_compile_port(&self->compiler, port, APX_PACK_PROGRAM, &result);
+        pack_program = apx_compiler_compile_port(self->compiler, port, APX_PACK_PROGRAM, &result);
         if (result != APX_NO_ERROR)
         {
           self->last_error_line = port->line_number;
           break;
         }
-        unpack_program = apx_compiler_compile_port(&self->compiler, port, APX_UNPACK_PROGRAM, &result);
+        unpack_program = apx_compiler_compile_port(self->compiler, port, APX_UNPACK_PROGRAM, &result);
         if (result != APX_NO_ERROR)
         {
           self->last_error_line = port->line_number;
@@ -1341,20 +1439,30 @@ static apx_error_t parse_and_compile_definition(apx_node_manager_t *self, apx_no
   uint8_t const *definition_data, size_t definition_size, bool replace_node_data,
   apx_definition_failure_stage_t *out_stage)
 {
-  apx_definition_failure_stage_t stage = APX_DEFINITION_STAGE_PARSING;
-  apx_istream_reset(&self->stream);
-  apx_error_t result = apx_parser_parse_bstr(&self->parser, definition_data, definition_data + definition_size);
+  apx_definition_failure_stage_t stage = APX_DEFINITION_STAGE_ALLOCATION;
+  apx_error_t result = ensure_dynamic_pipeline(self);
   if (result != APX_NO_ERROR)
   {
-    self->last_error_line = apx_parser_get_error_line(&self->parser);
+    if (out_stage != NULL)
+    {
+      *out_stage = stage;
+    }
+    return result;
   }
-  apx_istream_reset(&self->stream);
-  adt_bytearray_destroy(&self->stream.buf);
-  adt_bytearray_create(&self->stream.buf);
+  stage = APX_DEFINITION_STAGE_PARSING;
+  apx_istream_reset(self->stream);
+  result = apx_parser_parse_bstr(self->parser, definition_data, definition_data + definition_size);
+  if (result != APX_NO_ERROR)
+  {
+    self->last_error_line = apx_parser_get_error_line(self->parser);
+  }
+  apx_istream_reset(self->stream);
+  adt_bytearray_destroy(&self->stream->buf);
+  adt_bytearray_create(&self->stream->buf);
   apx_node_t *node = NULL;
   if (result == APX_NO_ERROR)
   {
-    node = apx_parser_take_last_node(&self->parser);
+    node = apx_parser_take_last_node(self->parser);
     assert(node != NULL);
     char const *expected_name = apx_node_instance_get_name(node_instance);
     char const *declared_name = apx_node_get_name(node);
@@ -1734,4 +1842,38 @@ static apx_error_t create_port_signatures_on_node_instance(apx_node_instance_t *
     }
   }
   return retval;
+}
+
+static apx_error_t ensure_dynamic_pipeline(apx_node_manager_t *self)
+{
+  assert(self != NULL);
+  if ((self->parser != NULL) && (self->compiler != NULL) && (self->stream != NULL))
+  {
+    return APX_NO_ERROR;
+  }
+  apx_istream_t *stream = (apx_istream_t *)malloc(sizeof(apx_istream_t));
+  if (stream == NULL)
+  {
+    return APX_MEM_ERROR;
+  }
+  apx_istream_create(stream);
+  apx_parser_t *parser = apx_parser_new(stream);
+  if (parser == NULL)
+  {
+    apx_istream_destroy(stream);
+    free(stream);
+    return APX_MEM_ERROR;
+  }
+  apx_compiler_t *compiler = apx_compiler_new();
+  if (compiler == NULL)
+  {
+    apx_parser_delete(parser);
+    apx_istream_destroy(stream);
+    free(stream);
+    return APX_MEM_ERROR;
+  }
+  self->stream = stream;
+  self->parser = parser;
+  self->compiler = compiler;
+  return APX_NO_ERROR;
 }

@@ -329,6 +329,7 @@ void apx_client_disconnect(apx_client_t *self)
     MUTEX_LOCK(self->lock);
     self->is_connected = false;
     MUTEX_UNLOCK(self->lock);
+    apx_node_manager_on_client_disconnected(self->node_manager);
   }
 }
 
@@ -486,6 +487,59 @@ apx_error_t apx_client_build_node(apx_client_t *self, const char *definition_tex
     return apx_node_manager_build_node(self->node_manager, definition_text);
   }
   return APX_INVALID_ARGUMENT_ERROR;
+}
+
+apx_error_t DLL_PUBLIC apx_client_attach_static_node(apx_client_t *self, apx_static_node_desc_t const *desc,
+  apx_static_node_handlers_t const *handlers, apx_node_instance_t **out_node)
+{
+  if (out_node != NULL)
+  {
+    *out_node = NULL;
+  }
+  if ((self == NULL) || (desc == NULL))
+  {
+    return APX_INVALID_ARGUMENT_ERROR;
+  }
+  MUTEX_LOCK(self->lock);
+  bool const legacy_protocol = (self->rmf_version_id < RMF_PROTOCOL_VERSION_ID_1_1);
+  MUTEX_UNLOCK(self->lock);
+  if (legacy_protocol && (desc->compressed_definition_data != NULL))
+  {
+    return APX_UNSUPPORTED_ERROR;
+  }
+  apx_node_instance_t *node = NULL;
+  apx_error_t rc = apx_node_manager_attach_static_node(self->node_manager, desc, handlers, &node);
+  if (rc != APX_NO_ERROR)
+  {
+    return rc;
+  }
+  MUTEX_LOCK(self->lock);
+  apx_client_connection_t *connection = self->connection;
+  MUTEX_UNLOCK(self->lock);
+  if (connection != NULL)
+  {
+    rc = apx_client_connection_attach_node_instance(connection, node);
+    if (rc == APX_NO_ERROR)
+    {
+      apx_file_manager_t *fm = apx_connection_base_get_file_manager(&connection->base);
+      if ((fm != NULL) && apx_file_manager_shared_is_connected(&fm->shared))
+      {
+        if (node->provide_port_data_file != NULL)
+        {
+          rc = apx_file_manager_publish_local_file(fm, apx_file_get_file_info(node->provide_port_data_file));
+        }
+        if ((rc == APX_NO_ERROR) && (node->definition_file != NULL))
+        {
+          rc = apx_file_manager_publish_local_file(fm, apx_file_get_file_info(node->definition_file));
+        }
+      }
+    }
+  }
+  if (rc == APX_NO_ERROR && (out_node != NULL))
+  {
+    *out_node = node;
+  }
+  return rc;
 }
 
 int32_t apx_client_get_error_line(apx_client_t *self)
@@ -807,6 +861,10 @@ void apx_client_internal_disconnect_notification(apx_client_t *self, apx_client_
 {
   if ((self != NULL) && (connection != NULL))
   {
+    MUTEX_LOCK(self->lock);
+    self->is_connected = false;
+    MUTEX_UNLOCK(self->lock);
+    apx_node_manager_on_client_disconnected(self->node_manager);
     apx_client_trigger_disconnected_event_on_listeners(self, connection);
   }
 }
@@ -1029,7 +1087,7 @@ static apx_error_t validate_definition_protocol(apx_client_t *self)
   for (int32_t i = 0; i < count; ++i)
   {
     apx_node_instance_t const *node = (apx_node_instance_t const *)adt_ary_value(&nodes, i);
-    if (node->compressed_definition_data != NULL)
+    if (apx_node_instance_has_compressed_definition(node))
     {
       result = APX_UNSUPPORTED_ERROR;
       break;

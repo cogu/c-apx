@@ -61,6 +61,7 @@ CuSuite *testsuite_apx_client_test_connection(void);
 CuSuite *testsuite_apx_client_socket_connection(void);
 CuSuite *testsuite_apx_client(void);
 CuSuite *testsuite_apx_client_socket_monitor_connection(void);
+CuSuite *testsuite_apx_static_node(void);
 
 // Server
 CuSuite *testsuite_apx_server_connection(void);
@@ -128,6 +129,7 @@ void RunAllTests(void)
   CuSuiteAddSuite(suite, testsuite_apx_client_socket_connection());
   CuSuiteAddSuite(suite, testsuite_apx_client());
   CuSuiteAddSuite(suite, testsuite_apx_client_socket_monitor_connection());
+  CuSuiteAddSuite(suite, testsuite_apx_static_node());
 
 
    // Server

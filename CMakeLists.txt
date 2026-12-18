@@ -147,6 +147,7 @@ set (APX_COMMON_TEST_SUITE
     apx_core/test/testsuite_server_connection.c
     apx_core/test/testsuite_server.c
     apx_core/test/testsuite_signature_parser.c
+    apx_core/test/testsuite_static_node.c
     apx_core/test/testsuite_util.c
     apx_core/test/testsuite_vm_deserializer.c
     apx_core/test/testsuite_vm_serializer.c
@@ -219,6 +220,7 @@ set (APX_COMMON_HEADERS
     apx_core/include/apx/server.h
     apx_core/include/apx/signature_parser.h
     apx_core/include/apx/socket_client_connection.h
+    apx_core/include/apx/static_node.h
     apx_core/include/apx/stream.h
     apx_core/include/apx/type_attribute.h
     apx_core/include/apx/types.h
@@ -285,6 +287,7 @@ set (APX_COMMON_SOURCES
     apx_core/src/server.c
     apx_core/src/signature_parser.c
     apx_core/src/socket_client_connection.c
+    apx_core/src/static_node.c
     apx_core/src/stream.c
     apx_core/src/type_attribute.c
     apx_core/src/util.c

@@ -104,6 +104,13 @@ static apx_error_t publish_server_files(apx_node_instance_t *self, apx_file_mana
 static apx_file_manager_t *apx_node_instance_get_file_manager(apx_node_instance_t const *self);
 static apx_error_t flush_dirty_range_list(
   apx_node_instance_t *self, adt_u32_range_list_t const *range_list, apx_file_t *file, apx_batch_file_type_t file_type);
+static uint8_t const *get_compressed_definition_data(apx_node_instance_t const *self);
+static void set_provide_port_count_data_state(apx_node_instance_t *self, apx_data_state_t state);
+static void set_require_port_count_data_state(apx_node_instance_t *self, apx_data_state_t state);
+static apx_error_t dispatch_static_require_port_write(
+  apx_node_instance_t *self, uint32_t offset, uint8_t const *data, apx_size_t size);
+static void dispatch_static_port_count_write(
+  apx_static_port_count_written_func_t *callback, void *arg, uint32_t offset, apx_size_t size);
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE VARIABLES
@@ -122,6 +129,8 @@ void apx_node_instance_create(apx_node_instance_t *self, apx_mode_t mode, char c
     self->definition_data_state = APX_DATA_STATE_INIT;
     self->provide_port_data_state = APX_DATA_STATE_INIT;
     self->require_port_data_state = APX_DATA_STATE_INIT;
+    self->provide_port_count_data_state = APX_DATA_STATE_INIT;
+    self->require_port_count_data_state = APX_DATA_STATE_INIT;
     self->name = STRDUP(name);
     self->num_provide_ports = 0u;
     self->num_require_ports = 0u;
@@ -597,6 +606,7 @@ apx_error_t apx_node_instance_init_node_data(
       retval = apx_node_data_create_definition_data(node_data, definition_data, definition_size);
       if (retval == APX_NO_ERROR)
       {
+        apx_node_data_set_parent(node_data, self);
         self->node_data = node_data;
       }
       else
@@ -628,6 +638,7 @@ apx_error_t apx_node_instance_init_empty_node_data(apx_node_instance_t *self)
   {
     apx_node_data_delete(self->node_data);
   }
+  apx_node_data_set_parent(node_data, self);
   self->node_data = node_data;
   return APX_NO_ERROR;
 }
@@ -692,7 +703,14 @@ bool apx_node_instance_has_provide_port_data(apx_node_instance_t const *self)
 {
   if (self != NULL)
   {
-    return (bool)(self->provide_port_init_data != NULL);
+    if (self->provide_port_init_data != NULL)
+    {
+      return true;
+    }
+    if ((self->node_data != NULL) && (apx_node_data_provide_port_data_size(self->node_data) > 0u))
+    {
+      return true;
+    }
   }
   return false;
 }
@@ -701,7 +719,14 @@ bool apx_node_instance_has_require_port_data(apx_node_instance_t const *self)
 {
   if (self != NULL)
   {
-    return (bool)(self->require_port_init_data != NULL);
+    if (self->require_port_init_data != NULL)
+    {
+      return true;
+    }
+    if ((self->node_data != NULL) && (apx_node_data_require_port_data_size(self->node_data) > 0u))
+    {
+      return true;
+    }
   }
   return false;
 }
@@ -753,9 +778,17 @@ bool apx_node_instance_has_node_data(apx_node_instance_t const *self)
 
 apx_size_t apx_node_instance_get_definition_size(apx_node_instance_t const *self)
 {
-  if ((self != NULL) && (self->node_data != NULL))
+  if (self != NULL)
   {
-    return apx_node_data_definition_data_size(self->node_data);
+    if (self->node_data != NULL)
+    {
+      apx_size_t const data_size = apx_node_data_definition_data_size(self->node_data);
+      if (data_size > 0u)
+      {
+        return data_size;
+      }
+    }
+    return self->uncompressed_definition_size;
   }
   return 0u;
 }
@@ -894,7 +927,11 @@ apx_data_state_t apx_node_instance_get_require_port_data_state(apx_node_instance
 {
   if (self != NULL)
   {
-    return self->require_port_data_state;
+    apx_node_instance_t *mutable_self = (apx_node_instance_t *)self;
+    MUTEX_LOCK(mutable_self->lock);
+    apx_data_state_t const state = self->require_port_data_state;
+    MUTEX_UNLOCK(mutable_self->lock);
+    return state;
   }
   return APX_DATA_STATE_INIT;
 }
@@ -903,7 +940,11 @@ apx_data_state_t apx_node_instance_get_provide_port_data_state(apx_node_instance
 {
   if (self != NULL)
   {
-    return self->provide_port_data_state;
+    apx_node_instance_t *mutable_self = (apx_node_instance_t *)self;
+    MUTEX_LOCK(mutable_self->lock);
+    apx_data_state_t const state = self->provide_port_data_state;
+    MUTEX_UNLOCK(mutable_self->lock);
+    return state;
   }
   return APX_DATA_STATE_INIT;
 }
@@ -922,7 +963,9 @@ void apx_node_instance_set_require_port_data_state(apx_node_instance_t *self, ap
 {
   if (self != NULL)
   {
+    MUTEX_LOCK(self->lock);
     self->require_port_data_state = state;
+    MUTEX_UNLOCK(self->lock);
   }
 }
 
@@ -930,7 +973,9 @@ void apx_node_instance_set_provide_port_data_state(apx_node_instance_t *self, ap
 {
   if (self != NULL)
   {
+    MUTEX_LOCK(self->lock);
     self->provide_port_data_state = state;
+    MUTEX_UNLOCK(self->lock);
   }
 }
 
@@ -1030,7 +1075,7 @@ apx_error_t apx_node_instance_remote_file_published_notification(apx_node_instan
       self->definition_file = file;
       break;
     case APX_PROVIDE_PORT_DATA_FILE_TYPE:
-      if (self->provide_port_data_state == APX_DATA_STATE_WAITING_FOR_FILE_PUBLICATION)
+      if (apx_node_instance_get_provide_port_data_state(self) == APX_DATA_STATE_WAITING_FOR_FILE_PUBLICATION)
       {
         set_file_notification_handler(self, file);
         apx_node_instance_set_provide_port_data_state(self, APX_DATA_STATE_WAITING_FOR_FILE_DATA);
@@ -1043,12 +1088,24 @@ apx_error_t apx_node_instance_remote_file_published_notification(apx_node_instan
       break;
     case APX_PROVIDE_PORT_COUNT_FILE_TYPE:
       set_file_notification_handler(self, file);
+      MUTEX_LOCK(self->lock);
       self->provide_port_count_file = file;
+      if (self->mode == APX_CLIENT_MODE)
+      {
+        self->provide_port_count_data_state = APX_DATA_STATE_WAITING_FOR_FILE_DATA;
+      }
+      MUTEX_UNLOCK(self->lock);
       retval = request_remote_file_open(file);
       break;
     case APX_REQUIRE_PORT_COUNT_FILE_TYPE:
       set_file_notification_handler(self, file);
+      MUTEX_LOCK(self->lock);
       self->require_port_count_file = file;
+      if (self->mode == APX_CLIENT_MODE)
+      {
+        self->require_port_count_data_state = APX_DATA_STATE_WAITING_FOR_FILE_DATA;
+      }
+      MUTEX_UNLOCK(self->lock);
       retval = request_remote_file_open(file);
       break;
     default:
@@ -1086,13 +1143,188 @@ apx_file_t *apx_node_instance_get_definition_file(apx_node_instance_t const *sel
 }
 
 apx_error_t apx_node_instance_write_provide_port_data(
-  apx_node_instance_t *self, apx_size_t offset, uint8_t *data, apx_size_t size)
+  apx_node_instance_t *self, apx_size_t offset, uint8_t const *data, apx_size_t size)
 {
   if (self != NULL)
   {
     return remote_route_provide_port_data(self, offset, data, size);
   }
   return APX_INVALID_ARGUMENT_ERROR;
+}
+
+apx_error_t apx_node_instance_create_static_node(
+  apx_static_node_desc_t const *desc, apx_static_node_handlers_t const *handlers, apx_node_instance_t **out_node)
+{
+  if (out_node == NULL)
+  {
+    return APX_INVALID_ARGUMENT_ERROR;
+  }
+  *out_node = NULL;
+  apx_error_t rc = apx_static_node_validate_desc(desc, handlers);
+  if (rc != APX_NO_ERROR)
+  {
+    return rc;
+  }
+  apx_node_instance_t *node = apx_node_instance_new(APX_CLIENT_MODE, desc->name);
+  if (node == NULL)
+  {
+    return APX_MEM_ERROR;
+  }
+  if (node->name == NULL)
+  {
+    apx_node_instance_delete(node);
+    return APX_MEM_ERROR;
+  }
+  node->is_static = true;
+  apx_node_instance_set_version(node, desc->major_version, desc->minor_version);
+  node->num_provide_ports = desc->num_provide_ports;
+  node->num_require_ports = desc->num_require_ports;
+  node->static_require_offsets_u16 = desc->require_port_offsets_u16;
+  node->static_require_offsets_u32 = desc->require_port_offsets_u32;
+  if (handlers != NULL)
+  {
+    node->static_handlers = *handlers;
+  }
+  if (desc->signature_type != RMF_SIGNATURE_TYPE_NONE)
+  {
+    rc = apx_node_instance_set_signature(node, desc->signature_type, desc->signature_data);
+  }
+  if (rc == APX_NO_ERROR)
+  {
+    if (desc->compressed_definition_data != NULL)
+    {
+      node->const_compressed_definition_data = desc->compressed_definition_data;
+      node->compressed_definition_size = desc->compressed_definition_size;
+      node->uncompressed_definition_size =
+        (desc->definition_data != NULL) ? desc->definition_size : desc->uncompressed_definition_size;
+    }
+    else
+    {
+      node->uncompressed_definition_size = desc->definition_size;
+    }
+    rc = apx_node_instance_init_empty_node_data(node);
+  }
+  if ((rc == APX_NO_ERROR) && (desc->definition_data != NULL))
+  {
+    rc = apx_node_data_set_const_definition_data(node->node_data, desc->definition_data, desc->definition_size);
+  }
+  if ((rc == APX_NO_ERROR) && desc->has_definition_sha256)
+  {
+    apx_node_data_set_checksum_data(node->node_data, RMF_DIGEST_TYPE_SHA256, &desc->definition_sha256[0]);
+  }
+  if ((rc == APX_NO_ERROR) && (desc->provide_data_size > 0u))
+  {
+    rc = apx_node_data_create_provide_port_data(
+      node->node_data, desc->num_provide_ports, desc->provide_init_data, desc->provide_data_size);
+  }
+  if ((rc == APX_NO_ERROR) && (desc->require_data_size > 0u))
+  {
+    rc = apx_node_data_create_require_port_data(
+      node->node_data, desc->num_require_ports, desc->require_init_data, desc->require_data_size);
+  }
+  if ((rc == APX_NO_ERROR) && (desc->major_version == 1) && (desc->minor_version >= 3))
+  {
+    if (desc->num_provide_ports > 0u)
+    {
+      rc = apx_node_data_create_provide_port_connection_count_buffer(node->node_data, desc->num_provide_ports);
+    }
+    if ((rc == APX_NO_ERROR) && (desc->num_require_ports > 0u))
+    {
+      rc = apx_node_data_create_require_port_connection_count_buffer(node->node_data, desc->num_require_ports);
+    }
+  }
+  if (rc != APX_NO_ERROR)
+  {
+    apx_node_instance_delete(node);
+    return rc;
+  }
+  *out_node = node;
+  return APX_NO_ERROR;
+}
+
+bool apx_node_instance_is_static(apx_node_instance_t const *self) { return (self != NULL) ? self->is_static : false; }
+
+bool apx_node_instance_has_compressed_definition(apx_node_instance_t const *self)
+{
+  return get_compressed_definition_data(self) != NULL;
+}
+
+bool apx_node_instance_is_client_connected(apx_node_instance_t const *self)
+{
+  if ((self == NULL) || (self->mode != APX_CLIENT_MODE))
+  {
+    return false;
+  }
+  apx_node_instance_t *mutable_self = (apx_node_instance_t *)self;
+  MUTEX_LOCK(mutable_self->lock);
+  apx_file_t *def_file = self->definition_file;
+  apx_file_t *prov_file = self->provide_port_data_file;
+  apx_data_state_t const def_state = self->definition_data_state;
+  apx_data_state_t const prov_state = self->provide_port_data_state;
+  apx_data_state_t const req_state = self->require_port_data_state;
+  apx_data_state_t const prov_cnt_state = self->provide_port_count_data_state;
+  apx_data_state_t const req_cnt_state = self->require_port_count_data_state;
+  MUTEX_UNLOCK(mutable_self->lock);
+
+  if ((def_file == NULL) || (def_state == APX_DATA_STATE_DISCONNECTED))
+  {
+    return false;
+  }
+  if (apx_node_instance_has_provide_port_data(self))
+  {
+    if ((prov_file == NULL) || !apx_file_is_open(prov_file) || (prov_state != APX_DATA_STATE_SYNCHRONIZED))
+    {
+      return false;
+    }
+  }
+  if (apx_node_instance_has_require_port_data(self))
+  {
+    if (req_state != APX_DATA_STATE_SYNCHRONIZED)
+    {
+      return false;
+    }
+  }
+  if (apx_node_instance_has_provide_port_count_data(self))
+  {
+    if (prov_cnt_state != APX_DATA_STATE_SYNCHRONIZED)
+    {
+      return false;
+    }
+  }
+  if (apx_node_instance_has_require_port_count_data(self))
+  {
+    if (req_cnt_state != APX_DATA_STATE_SYNCHRONIZED)
+    {
+      return false;
+    }
+  }
+  if (!apx_node_instance_has_provide_port_data(self) && !apx_node_instance_has_require_port_data(self))
+  {
+    apx_file_manager_t *fm = apx_file_get_file_manager(def_file);
+    if ((fm == NULL) || !apx_file_manager_shared_is_connected(&fm->shared))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+void apx_node_instance_on_client_disconnected(apx_node_instance_t *self)
+{
+  if ((self != NULL) && (self->mode == APX_CLIENT_MODE))
+  {
+    MUTEX_LOCK(self->lock);
+    self->definition_data_state = APX_DATA_STATE_DISCONNECTED;
+    self->provide_port_data_state = APX_DATA_STATE_DISCONNECTED;
+    self->require_port_data_state = APX_DATA_STATE_DISCONNECTED;
+    self->provide_port_count_data_state = APX_DATA_STATE_DISCONNECTED;
+    self->require_port_count_data_state = APX_DATA_STATE_DISCONNECTED;
+    MUTEX_UNLOCK(self->lock);
+    if (self->node_data != NULL)
+    {
+      apx_node_data_clear_port_connection_counts(self->node_data);
+    }
+  }
 }
 
 // FileNotificationHandler API
@@ -1578,14 +1810,31 @@ static apx_error_t create_definition_file_info(apx_node_instance_t *self, rmf_fi
   assert(self->node_data != NULL);
   char file_name[RMF_MAX_FILE_NAME_SIZE + 1];
   uint8_t digest_data[RMF_SHA256_SIZE];
-  uint32_t file_size = self->compressed_definition_data != NULL ?
-    (uint32_t)self->compressed_definition_size :
-    (uint32_t)apx_node_data_definition_data_size(self->node_data);
+  uint8_t const *compressed_data = get_compressed_definition_data(self);
+  apx_size_t const logical_size = apx_node_instance_get_definition_size(self);
+  uint32_t const file_size =
+    (compressed_data != NULL) ? (uint32_t)self->compressed_definition_size : (uint32_t)logical_size;
+  if ((self->name == NULL) || ((strlen(self->name) + strlen(".apx")) > RMF_MAX_FILE_NAME_SIZE))
+  {
+    return APX_NAME_TOO_LONG_ERROR;
+  }
   strcpy(file_name, self->name);
   strcat(file_name, ".apx");
 
-  apx_error_t result = apx_crypto_sha256(
-    apx_node_instance_get_definition_data(self), (size_t)apx_node_instance_get_definition_size(self), &digest_data[0]);
+  apx_error_t result = APX_NO_ERROR;
+  if (apx_node_data_get_checksum_type(self->node_data) == RMF_DIGEST_TYPE_SHA256)
+  {
+    memcpy(&digest_data[0], apx_node_data_get_checksum_data(self->node_data), RMF_SHA256_SIZE);
+  }
+  else
+  {
+    uint8_t const *def_bytes = apx_node_instance_get_definition_data(self);
+    if ((def_bytes == NULL) || (logical_size == 0u))
+    {
+      return APX_INVALID_ARGUMENT_ERROR;
+    }
+    result = apx_crypto_sha256(def_bytes, (size_t)logical_size, &digest_data[0]);
+  }
   if (result != APX_NO_ERROR)
   {
     return result;
@@ -1596,32 +1845,39 @@ static apx_error_t create_definition_file_info(apx_node_instance_t *self, rmf_fi
   {
     result = rmf_file_info_set_signature(file_info, self->signature_type, self->signature_data);
   }
-  if (result == APX_NO_ERROR && self->compressed_definition_data != NULL)
+  if (result == APX_NO_ERROR && (compressed_data != NULL))
   {
-    rmf_file_info_set_compression(
-      file_info, RMF_COMPRESSION_TYPE_ZLIB_DEFLATE, apx_node_instance_get_definition_size(self));
+    rmf_file_info_set_compression(file_info, RMF_COMPRESSION_TYPE_ZLIB_DEFLATE, logical_size);
   }
   return result;
 }
 
 static apx_error_t create_provide_port_data_file_info(apx_node_instance_t *self, rmf_file_info_t *file_info)
 {
-  assert((self != NULL) && (file_info != NULL) && (self->provide_port_init_data_size > 0u));
+  assert((self != NULL) && (file_info != NULL));
+  apx_size_t const data_size = (self->provide_port_init_data_size > 0u) ?
+    self->provide_port_init_data_size :
+    ((self->node_data != NULL) ? apx_node_data_provide_port_data_size(self->node_data) : 0u);
+  assert(data_size > 0u);
   char file_name[RMF_MAX_FILE_NAME_SIZE + 1];
   strcpy(file_name, self->name);
   strcat(file_name, APX_PROVIDE_PORT_DATA_EXT);
-  return rmf_file_info_create(file_info, RMF_INVALID_ADDRESS, self->provide_port_init_data_size, file_name,
-    RMF_FILE_TYPE_FIXED, RMF_DIGEST_TYPE_NONE, NULL);
+  return rmf_file_info_create(
+    file_info, RMF_INVALID_ADDRESS, data_size, file_name, RMF_FILE_TYPE_FIXED, RMF_DIGEST_TYPE_NONE, NULL);
 }
 
 static apx_error_t create_require_port_data_file_info(apx_node_instance_t *self, rmf_file_info_t *file_info)
 {
-  assert((self != NULL) && (file_info != NULL) && (self->require_port_init_data_size > 0u));
+  assert((self != NULL) && (file_info != NULL));
+  apx_size_t const data_size = (self->require_port_init_data_size > 0u) ?
+    self->require_port_init_data_size :
+    ((self->node_data != NULL) ? apx_node_data_require_port_data_size(self->node_data) : 0u);
+  assert(data_size > 0u);
   char file_name[RMF_MAX_FILE_NAME_SIZE + 1];
   strcpy(file_name, self->name);
   strcat(file_name, APX_REQUIRE_PORT_DATA_EXT);
-  return rmf_file_info_create(file_info, RMF_INVALID_ADDRESS, self->require_port_init_data_size, file_name,
-    RMF_FILE_TYPE_FIXED, RMF_DIGEST_TYPE_NONE, NULL);
+  return rmf_file_info_create(
+    file_info, RMF_INVALID_ADDRESS, data_size, file_name, RMF_FILE_TYPE_FIXED, RMF_DIGEST_TYPE_NONE, NULL);
 }
 
 static apx_error_t create_provide_port_count_file_info(apx_node_instance_t *self, rmf_file_info_t *file_info)
@@ -1662,9 +1918,17 @@ static apx_error_t file_open_notify(apx_node_instance_t *self, apx_file_t *file)
       {
       case APX_DEFINITION_FILE_TYPE:
         retval = send_definition_data_to_file_manager(self, file_manager, address);
+        if ((retval == APX_NO_ERROR) && (self->mode == APX_CLIENT_MODE))
+        {
+          apx_node_instance_set_definition_data_state(self, APX_DATA_STATE_SYNCHRONIZED);
+        }
         break;
       case APX_PROVIDE_PORT_DATA_FILE_TYPE:
         retval = send_provide_port_data_to_file_manager(self, file_manager, address);
+        if ((retval == APX_NO_ERROR) && (self->mode == APX_CLIENT_MODE))
+        {
+          apx_node_instance_set_provide_port_data_state(self, APX_DATA_STATE_SYNCHRONIZED);
+        }
         break;
       case APX_REQUIRE_PORT_DATA_FILE_TYPE:
         if (self->mode == APX_SERVER_MODE)
@@ -1710,13 +1974,14 @@ static apx_error_t file_open_notify(apx_node_instance_t *self, apx_file_t *file)
 static apx_error_t send_definition_data_to_file_manager(
   apx_node_instance_t *self, apx_file_manager_t *file_manager, uint32_t address)
 {
-  uint8_t const *definition_data = apx_node_data_get_definition_data(self->node_data);
-  apx_size_t const definition_size = apx_node_data_definition_data_size(self->node_data);
-  if (self->compressed_definition_data != NULL)
+  uint8_t const *compressed_data = get_compressed_definition_data(self);
+  if (compressed_data != NULL)
   {
     return apx_file_manager_send_local_const_data(
-      file_manager, address, self->compressed_definition_data, self->compressed_definition_size);
+      file_manager, address, compressed_data, self->compressed_definition_size);
   }
+  uint8_t const *definition_data = apx_node_data_get_definition_data(self->node_data);
+  apx_size_t const definition_size = apx_node_data_definition_data_size(self->node_data);
   return apx_file_manager_send_local_const_data(file_manager, address, definition_data, definition_size);
 }
 
@@ -1841,15 +2106,22 @@ static apx_error_t process_remote_write_definition_data(
 static apx_error_t process_remote_write_require_port_data(
   apx_node_instance_t *self, uint32_t offset, const uint8_t *data, apx_size_t size)
 {
-  if (self->require_port_data_state == APX_DATA_STATE_WAITING_FOR_FILE_DATA)
+  if (apx_node_instance_get_require_port_data_state(self) == APX_DATA_STATE_WAITING_FOR_FILE_DATA)
   {
-    self->require_port_data_state = APX_DATA_STATE_SYNCHRONIZED;
+    apx_node_instance_set_require_port_data_state(self, APX_DATA_STATE_SYNCHRONIZED);
   }
   apx_error_t retval = apx_node_data_write_require_port_data(self->node_data, offset, data, size);
   if ((retval == APX_NO_ERROR) && (self->mode == APX_CLIENT_MODE))
   {
-    assert(self->parent != NULL);
-    retval = trigger_require_port_write_callbacks(self, offset, data, size);
+    if (self->is_static)
+    {
+      retval = dispatch_static_require_port_write(self, offset, data, size);
+    }
+    else
+    {
+      assert(self->parent != NULL);
+      retval = trigger_require_port_write_callbacks(self, offset, data, size);
+    }
   }
   return retval;
 }
@@ -1859,7 +2131,17 @@ static apx_error_t process_remote_write_provide_port_count_data(
 {
   if ((self != NULL) && (self->node_data != NULL))
   {
-    return apx_node_data_write_provide_port_count_data(self->node_data, offset, data, size);
+    apx_error_t const rc = apx_node_data_write_provide_port_count_data(self->node_data, offset, data, size);
+    if ((rc == APX_NO_ERROR) && (self->mode == APX_CLIENT_MODE))
+    {
+      set_provide_port_count_data_state(self, APX_DATA_STATE_SYNCHRONIZED);
+      if (self->is_static)
+      {
+        dispatch_static_port_count_write(
+          self->static_handlers.on_provide_port_count_written, self->static_handlers.arg, offset, size);
+      }
+    }
+    return rc;
   }
   return APX_INVALID_ARGUMENT_ERROR;
 }
@@ -1869,7 +2151,17 @@ static apx_error_t process_remote_write_require_port_count_data(
 {
   if ((self != NULL) && (self->node_data != NULL))
   {
-    return apx_node_data_write_require_port_count_data(self->node_data, offset, data, size);
+    apx_error_t const rc = apx_node_data_write_require_port_count_data(self->node_data, offset, data, size);
+    if ((rc == APX_NO_ERROR) && (self->mode == APX_CLIENT_MODE))
+    {
+      set_require_port_count_data_state(self, APX_DATA_STATE_SYNCHRONIZED);
+      if (self->is_static)
+      {
+        dispatch_static_port_count_write(
+          self->static_handlers.on_require_port_count_written, self->static_handlers.arg, offset, size);
+      }
+    }
+    return rc;
   }
   return APX_INVALID_ARGUMENT_ERROR;
 }
@@ -1880,7 +2172,7 @@ static apx_error_t process_remote_write_provide_port_data(
   apx_error_t retval = APX_NO_ERROR;
   apx_node_data_t *node_data = apx_node_instance_get_node_data(self);
   assert(node_data != NULL);
-  switch (self->provide_port_data_state)
+  switch (apx_node_instance_get_provide_port_data_state(self))
   {
   case APX_DATA_STATE_INIT:
   case APX_DATA_STATE_WAITING_FOR_FILE_PUBLICATION:
@@ -1969,11 +2261,18 @@ static apx_error_t apx_node_instance_attach_to_file_manager_client_mode(
   rmf_file_info_t file_info;
   apx_error_t result = APX_NO_ERROR;
 
+  MUTEX_LOCK(self->lock);
   self->definition_file = NULL;
   self->provide_port_data_file = NULL;
   self->require_port_data_file = NULL;
   self->provide_port_count_file = NULL;
   self->require_port_count_file = NULL;
+  self->definition_data_state = APX_DATA_STATE_WAITING_FOR_FILE_OPEN_REQUEST;
+  self->provide_port_data_state = APX_DATA_STATE_INIT;
+  self->require_port_data_state = APX_DATA_STATE_INIT;
+  self->provide_port_count_data_state = APX_DATA_STATE_INIT;
+  self->require_port_count_data_state = APX_DATA_STATE_INIT;
+  MUTEX_UNLOCK(self->lock);
 
   if (apx_node_instance_has_provide_port_data(self))
   {
@@ -1981,13 +2280,16 @@ static apx_error_t apx_node_instance_attach_to_file_manager_client_mode(
     result = create_provide_port_data_file_info(self, &file_info);
     if (result == APX_NO_ERROR)
     {
-      self->provide_port_data_file = apx_file_manager_create_local_file(file_manager, &file_info);
+      apx_file_t *prov_file = apx_file_manager_create_local_file(file_manager, &file_info);
       rmf_file_info_destroy(&file_info);
-      if (self->provide_port_data_file == NULL)
+      if (prov_file == NULL)
       {
         return APX_FILE_CREATE_ERROR;
       }
-      set_file_notification_handler(self, self->provide_port_data_file);
+      MUTEX_LOCK(self->lock);
+      self->provide_port_data_file = prov_file;
+      MUTEX_UNLOCK(self->lock);
+      set_file_notification_handler(self, prov_file);
     }
     else
     {
@@ -1998,6 +2300,14 @@ static apx_error_t apx_node_instance_attach_to_file_manager_client_mode(
   {
     apx_node_instance_set_require_port_data_state(self, APX_DATA_STATE_WAITING_FOR_FILE_PUBLICATION);
   }
+  if (apx_node_instance_has_provide_port_count_data(self))
+  {
+    set_provide_port_count_data_state(self, APX_DATA_STATE_WAITING_FOR_FILE_PUBLICATION);
+  }
+  if (apx_node_instance_has_require_port_count_data(self))
+  {
+    set_require_port_count_data_state(self, APX_DATA_STATE_WAITING_FOR_FILE_PUBLICATION);
+  }
   result = create_definition_file_info(self, &file_info);
   if (result == APX_NO_ERROR)
   {
@@ -2007,7 +2317,9 @@ static apx_error_t apx_node_instance_attach_to_file_manager_client_mode(
     {
       return APX_FILE_CREATE_ERROR;
     }
+    MUTEX_LOCK(self->lock);
     self->definition_file = definition_data_file;
+    MUTEX_UNLOCK(self->lock);
     set_file_notification_handler(self, definition_data_file);
   }
   if (result == APX_NO_ERROR)
@@ -2295,7 +2607,17 @@ static apx_error_t check_and_request_remote_port_count_file(
         apx_file_t *file = apx_file_manager_find_remote_file_by_name(file_manager, adt_str_cstr(str));
         if (file != NULL)
         {
+          MUTEX_LOCK(self->lock);
           *target_file_ptr = file;
+          if (strcmp(ext, APX_PROVIDE_PORT_COUNT_EXT) == 0)
+          {
+            self->provide_port_count_data_state = APX_DATA_STATE_WAITING_FOR_FILE_DATA;
+          }
+          else if (strcmp(ext, APX_REQUIRE_PORT_COUNT_EXT) == 0)
+          {
+            self->require_port_count_data_state = APX_DATA_STATE_WAITING_FOR_FILE_DATA;
+          }
+          MUTEX_UNLOCK(self->lock);
           set_file_notification_handler(self, file);
           if (!apx_file_is_open(file))
           {
@@ -2319,6 +2641,9 @@ static apx_error_t request_remote_require_port_data(apx_node_instance_t *self, a
   apx_file_manager_t *file_manager = apx_file_get_file_manager(file);
   assert(file_manager != NULL);
   assert(apx_node_instance_get_require_port_data_state(self) == APX_DATA_STATE_WAITING_FOR_FILE_PUBLICATION);
+  MUTEX_LOCK(self->lock);
+  self->require_port_data_file = file;
+  MUTEX_UNLOCK(self->lock);
   if (apx_node_instance_has_provide_port_count_data(self))
   {
     check_and_request_remote_port_count_file(
@@ -2631,7 +2956,9 @@ static apx_error_t remote_route_require_port_data(
 static apx_error_t remote_route_provide_port_data(
   apx_node_instance_t *self, uint32_t offset, uint8_t const *data, apx_size_t size)
 {
+  MUTEX_LOCK(self->lock);
   apx_file_t *file = self->provide_port_data_file;
+  MUTEX_UNLOCK(self->lock);
   apx_error_t retval = apx_node_data_write_provide_port_data(self->node_data, offset, data, size);
   if ((retval == APX_NO_ERROR) && (file != NULL) && apx_file_is_open(file))
   {
@@ -3011,4 +3338,135 @@ apx_error_t apx_node_instance_end_batch(apx_node_instance_t *self)
   adt_u32_range_list_destroy(&local_cout);
 
   return retval;
+}
+
+static uint8_t const *get_compressed_definition_data(apx_node_instance_t const *self)
+{
+  if (self != NULL)
+  {
+    if (self->const_compressed_definition_data != NULL)
+    {
+      return self->const_compressed_definition_data;
+    }
+    return self->compressed_definition_data;
+  }
+  return NULL;
+}
+
+static void set_provide_port_count_data_state(apx_node_instance_t *self, apx_data_state_t state)
+{
+  if (self != NULL)
+  {
+    MUTEX_LOCK(self->lock);
+    self->provide_port_count_data_state = state;
+    MUTEX_UNLOCK(self->lock);
+  }
+}
+
+static void set_require_port_count_data_state(apx_node_instance_t *self, apx_data_state_t state)
+{
+  if (self != NULL)
+  {
+    MUTEX_LOCK(self->lock);
+    self->require_port_count_data_state = state;
+    MUTEX_UNLOCK(self->lock);
+  }
+}
+
+static apx_error_t dispatch_static_require_port_write(
+  apx_node_instance_t *self, uint32_t offset, uint8_t const *data, apx_size_t size)
+{
+  assert((self != NULL) && ((data != NULL) || (size == 0u)));
+  if (self->static_handlers.on_require_data_written != NULL)
+  {
+    self->static_handlers.on_require_data_written(self->static_handlers.arg, offset, data, size);
+  }
+  if ((self->static_handlers.require_port_dispatch == NULL) || (self->num_require_ports == 0u) || (size == 0u))
+  {
+    return APX_NO_ERROR;
+  }
+  int32_t start_index = -1;
+  bool const use_u16 = (self->static_require_offsets_u16 != NULL);
+  if (use_u16)
+  {
+    if (offset > UINT16_MAX)
+    {
+      return APX_INVALID_WRITE_ERROR;
+    }
+    start_index =
+      apx_static_partition_find_u16(self->static_require_offsets_u16, self->num_require_ports, (uint16_t)offset);
+  }
+  else if (self->static_require_offsets_u32 != NULL)
+  {
+    start_index = apx_static_partition_find_u32(self->static_require_offsets_u32, self->num_require_ports, offset);
+  }
+  if (start_index < 0)
+  {
+    return APX_INVALID_WRITE_ERROR;
+  }
+  uint32_t const end_offset = offset + (uint32_t)size;
+  for (apx_port_id_t port_id = (apx_port_id_t)start_index; port_id < self->num_require_ports; ++port_id)
+  {
+    uint32_t const port_start =
+      use_u16 ? (uint32_t)self->static_require_offsets_u16[port_id] : self->static_require_offsets_u32[port_id];
+    if (port_start >= end_offset)
+    {
+      break;
+    }
+    uint32_t const port_end = use_u16 ? (uint32_t)self->static_require_offsets_u16[port_id + 1u] :
+                                        self->static_require_offsets_u32[port_id + 1u];
+    uint32_t const port_size = port_end - port_start;
+    apx_static_require_port_dispatch_func_t *dispatch_fn = self->static_handlers.require_port_dispatch[port_id];
+    if (dispatch_fn != NULL)
+    {
+      if ((port_start >= offset) && (port_end <= end_offset))
+      {
+        dispatch_fn(self->static_handlers.arg, data + (port_start - offset), (apx_size_t)port_size);
+      }
+      else
+      {
+        uint8_t stack_buf[STACK_DATA_BUF_SIZE];
+        uint8_t *slice = &stack_buf[0];
+        bool const use_heap = (port_size > STACK_DATA_BUF_SIZE);
+        if (use_heap)
+        {
+          slice = (uint8_t *)malloc(port_size);
+          if (slice == NULL)
+          {
+            return APX_MEM_ERROR;
+          }
+        }
+        apx_error_t const read_rc =
+          apx_node_data_read_require_port_data(self->node_data, port_start, slice, (apx_size_t)port_size);
+        if (read_rc == APX_NO_ERROR)
+        {
+          dispatch_fn(self->static_handlers.arg, slice, (apx_size_t)port_size);
+        }
+        if (use_heap)
+        {
+          free(slice);
+        }
+        if (read_rc != APX_NO_ERROR)
+        {
+          return read_rc;
+        }
+      }
+    }
+  }
+  return APX_NO_ERROR;
+}
+
+static void dispatch_static_port_count_write(
+  apx_static_port_count_written_func_t *callback, void *arg, uint32_t offset, apx_size_t size)
+{
+  if ((callback != NULL) && (size > 0u))
+  {
+    uint32_t const elem_size = (uint32_t)sizeof(apx_port_count_t);
+    apx_port_id_t const first_port_id = (apx_port_id_t)(offset / elem_size);
+    apx_port_id_t const end_port_id = (apx_port_id_t)(((offset + (uint32_t)size) + elem_size - 1u) / elem_size);
+    if (end_port_id > first_port_id)
+    {
+      callback(arg, first_port_id, (apx_size_t)(end_port_id - first_port_id));
+    }
+  }
 }

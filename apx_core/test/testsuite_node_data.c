@@ -37,6 +37,7 @@ static void test_write_require_port_data_uint16(CuTest *tc);
 static void test_take_provide_port_data_snapshot(CuTest *tc);
 static void test_node_data_provide_port_connection_counts(CuTest *tc);
 static void test_node_data_require_port_connection_counts(CuTest *tc);
+static void test_const_definition_data_and_parent(CuTest *tc);
 
 
 //////////////////////////////////////////////////////////////////////////////
@@ -59,6 +60,7 @@ CuSuite *testsuite_apx_node_data(void)
   SUITE_ADD_TEST(suite, test_take_provide_port_data_snapshot);
   SUITE_ADD_TEST(suite, test_node_data_provide_port_connection_counts);
   SUITE_ADD_TEST(suite, test_node_data_require_port_connection_counts);
+  SUITE_ADD_TEST(suite, test_const_definition_data_and_parent);
 
   return suite;
 }
@@ -283,4 +285,40 @@ static void test_node_data_require_port_connection_counts(CuTest *tc)
   free(snapshot);
 
   apx_node_data_delete(node_data);
+}
+
+static void test_const_definition_data_and_parent(CuTest *tc)
+{
+  static uint8_t const rom_def[] = {'A', 'P', 'X', '/', '1', '.', '3', '\n'};
+  apx_node_instance_t *owner = apx_node_instance_new(APX_CLIENT_MODE, "OwnerNode");
+  CuAssertPtrNotNull(tc, owner);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_node_instance_init_empty_node_data(owner));
+  apx_node_data_t *node_data = apx_node_instance_get_node_data(owner);
+  CuAssertPtrNotNull(tc, node_data);
+  CuAssertPtrEquals(tc, owner, apx_node_data_get_parent(node_data));
+
+  CuAssertIntEquals(tc, APX_INVALID_ARGUMENT_ERROR, apx_node_data_set_const_definition_data(node_data, NULL, 4u));
+  CuAssertIntEquals(tc, APX_INVALID_ARGUMENT_ERROR, apx_node_data_set_const_definition_data(node_data, rom_def, 0u));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_node_data_set_const_definition_data(node_data, &rom_def[0], sizeof(rom_def)));
+  CuAssertTrue(tc, &rom_def[0] == apx_node_data_get_definition_data(node_data));
+  CuAssertUIntEquals(tc, sizeof(rom_def), apx_node_data_definition_data_size(node_data));
+
+  uint8_t const patch = 'X';
+  CuAssertIntEquals(tc, APX_UNSUPPORTED_ERROR, apx_node_data_write_definition_data(node_data, 0u, &patch, 1u));
+
+  uint8_t *snapshot = apx_node_data_take_definition_data_snapshot(node_data);
+  CuAssertPtrNotNull(tc, snapshot);
+  CuAssertTrue(tc, snapshot != &rom_def[0]);
+  CuAssertTrue(tc, memcmp(snapshot, rom_def, sizeof(rom_def)) == 0);
+  free(snapshot);
+
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_node_data_create_provide_port_connection_count_buffer(node_data, 2u));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_node_data_create_require_port_connection_count_buffer(node_data, 2u));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_node_data_set_provide_port_connection_count(node_data, 0u, 3u));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_node_data_set_require_port_connection_count(node_data, 1u, 7u));
+  apx_node_data_clear_port_connection_counts(node_data);
+  CuAssertUIntEquals(tc, 0u, apx_node_data_get_provide_port_connection_count(node_data, 0u));
+  CuAssertUIntEquals(tc, 0u, apx_node_data_get_require_port_connection_count(node_data, 1u));
+
+  apx_node_instance_delete(owner);
 }
