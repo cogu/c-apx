@@ -5,32 +5,64 @@
 
 ---
 
+# Release v0.5.0 (Static Nodes & Client Library)
+
+The focus of v0.5.0 is adding hosted static APX node support to `apx_core`, validating the C contract with hand-written reference `ApxNode_*` implementations, and making `apx_core` cleanly buildable and installable as a standalone C/C++ client library.
+
+See [Static APX Nodes and Client Library Packaging](design/static_nodes_spec.md) for the full design proposal.
+
+## 1. Implement Hosted Static Node Runtime Support in `apx_core`
+
+* **Design Proposal**: [design/static_nodes_spec.md](design/static_nodes_spec.md#3-architectural-analysis-of-node_data-vs-node_instance)
+* Clean up `apx_node_data_t` (`apx_core/include/apx/node_data.h`, `apx_core/src/node_data.c`) to support `const` read-only definition buffers cleanly and wire `node_data->parent`.
+* Add a static-node construction path (`apx_node_instance_new_static`) and thin runtime facade (`apx/static_node.h`) backed by an immutable `const apx_static_node_desc_t` and `apx_static_node_handlers_t`:
+  * No runtime dependency on parser, compiler, VM, bytecode programs, `apx_port_instance_t[]`, or `require_byte_port_map`.
+  * Derive provide/require file presence and sizes from `node_data` rather than dynamic `*_port_init_data` buffers.
+  * Support precomputed SHA-256 digests, pre-compressed zlib-wrapped DEFLATE definitions (with `uncompressed_definition_size`), and pre-signed ECDSA P-256 definitions directly in ROM arrays without requiring runtime zlib or SHA-256.
+  * Dispatch incoming `.in` data writes (and optional `.cin`/`.cout` connection-count updates) without holding internal locks, including a shared $O(\log N)$ ROM-resident partition + function-pointer table dispatcher (inspired by `adt_partition`) to replace v0.2's large generated `switch (offset)` loops.
+  * Provide thread-safe `apx_static_node_read_require_data()`, `apx_static_node_write_provide_data()`, `apx_static_node_is_connected()`, and per-port connection-count query helpers.
+* Lazily initialize `parser` / `compiler` / `istream` in `apx_node_manager_t` and expose `apx_client_attach_static_node()` on `apx_client_t` (supporting multiple static nodes and mixed static + dynamic nodes on one client).
+* Add `apx_unit` (`testsocket`) coverage for plain, compressed, signed, `.cin`/`.cout`, RMFP 1.0 compression rejection, and mixed static/dynamic clients.
+
+## 2. Hand-Written Reference Static Nodes & End-to-End Verification
+
+* **Design Proposal**: [design/static_nodes_spec.md](design/static_nodes_spec.md#5-generated--hand-written-apxnode_name-code-contract)
+* Establish the pure-C99 + `apx_error_t` generated-node contract (zero dependency on AUTOSAR `Std_Types.h` / `Platform_Types.h`) before automating code generation in `py-apx`:
+  * Add `example/static_simple_client/` as a hand-written static counterpart to `example/simple_client/`.
+  * Add a comprehensive hand-written reference static node covering the v0.5.0 APX IDL v1.3 subset: scalars (`c/C/s/S/l/L/q/Q/b/B`), range limits, records (`{...}`), fixed arrays (`[N]`), dynamic arrays (`[N*]`), fixed/dynamic strings (`a`/`A`), receive callbacks (`_Cbk.h`), `.cin`/`.cout` connection counts, and pre-compressed + pre-signed definitions.
+  * Enforce symmetric endpoint validation ("dumb pipes, smart endpoints") on both `Write` and `Read` / callback dispatch (`APX_VALUE_RANGE_ERROR`, `APX_VALUE_LENGTH_ERROR`, `APX_INVALID_ARGUMENT_ERROR`).
+  * Exercise the `adt_partition`-inspired const offset table + per-port function-pointer dispatch table so batched multi-port writes and nodes with many require-port callbacks scale cleanly without giant `switch` statements or shared stack `union` bloat.
+* Add `pytest` end-to-end tests exercising static ↔ dynamic and static ↔ static communication through `apx-server` (including signature enforcement and Level 1/2 cache hits) under ASan and TSan.
+* Freeze the verified hand-written `ApxNode_*.c/.h` files as golden references for `py-apx` code generation.
+
+## 3. Standalone `apx_core` Library Build & CMake Package Install
+
+* **Design Proposal**: [design/static_nodes_spec.md](design/static_nodes_spec.md#6-standalone-apx_core-library-build--cmake-packaging)
+* Add `APX_BUILD_APPS` (default `ON`) and `APX_BUILD_EXAMPLES` (default `ON`) CMake options so consumers can build only `apx_core`.
+* Convert `apx_core` public include directories to `$<BUILD_INTERFACE:...>` / `$<INSTALL_INTERFACE:...>` and install public client headers.
+* Export `apx::apx_core` and install `apxConfig.cmake` / `apxConfigVersion.cmake` supporting both static installs (`BUILD_SHARED_LIBS=OFF`) and `add_subdirectory` / `FetchContent` integration on Linux and Windows (MSVC).
+* Verify with an out-of-tree CMake consumer build compiling and linking a static node against an installed `apx_core`.
+
+---
+
 # Release v0.6.0 (Planned Phase)
 
-The main focus is support for generated APX nodes and embedded APX-ES targets. This release also includes deferred specification conformance and protocol work.
+The main focus is embedded APX-ES targets, cross-repository code generation (`py-apx` / `autosar` R22-11), and deferred specification conformance and protocol work.
 
-## 1. Implement support for generated APX nodes via py-apx v0.5.x
+## 1. Reimplement APX-ES for Embedded Targets
 
-The py-apx toolchain will be able to generate serializaton/deserialization source code for APX nodes.
-Update c-apx so that it supports APX nodes generated by py-apx.
+Implement support for embedded APX nodes with a small, zero-heap memory footprint behind the `apx/static_node.h` contract defined in [design/static_nodes_spec.md](design/static_nodes_spec.md#8-future-handoff-apx-es-v060).
 
-* A py-apx generated node uses only compiled C sources.
-  * Does not depend on virtual machine or byte-code
-  * Using heap-memory is allowed
-* Optionally supports compressed APX definition (generated directly from py-apx)
-* Optionally supports signed APX nodes (generated directly from py-apx)
+* Select the embedded APX IDL v1.3 subset and target `py-apx`-generated `ApxNode_*.c` sources unchanged.
+* Reimplement APX-ES (APX for Embedded Systems) in `c-apx`:
+  * Does not depend on parser, compiler, virtual machine, or bytecode.
+  * No heap memory allocation (`malloc`/`free`); uses caller-supplied static buffers and platform critical-section hooks.
+* Optionally supports pre-compressed and pre-signed APX definitions generated directly by `py-apx`.
 
-## 2. Reimplement APX-ES for embedded targets
+## 2. Cross-Repository Generator & AUTOSAR R22-11 Integration (`py-apx` / `autosar`)
 
-Implement support for embedded APX nodes with small memory footprint.
-
-* Select a subset of APX IDL v1.3 to support for embedded targets.
-* Use py-apx v0.5.x to generate the source code for the APX node.
-* Reimplement APX-ES (APX for Embedded Systems) in c-apx v0.5.x.
-  * Does not depend on virtual machine or byte-code
-  * No heap memory used
-* Optionally supports compressed APX definition (generated directly from py-apx)
-* Optionally supports signed APX nodes (generated directly from py-apx)
+* Mirror the frozen v0.5.0 `ApxNode_*.c/.h` contract in `py-apx` (using `cfile`) and add AUTOSAR R22-11 SWC → APX IDL v1.3 conversion in `autosar` + `py-apx`.
+* Add verification in `c-apx` compiling and running `py-apx`-generated static nodes against `apx-server` under ASan and TSan.
 
 ## 3. Implement Support for Unequal Dynamic-Array Capacities in Matching and Routing
 
