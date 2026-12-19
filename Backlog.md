@@ -29,8 +29,8 @@ See [Static APX Nodes and Client Library Packaging](design/static_nodes_spec.md)
 
 * **Design Proposal**: [design/static_nodes_spec.md](design/static_nodes_spec.md#5-generated--hand-written-apxnode_name-code-contract)
 * Establish the pure-C99 + `apx_error_t` generated-node contract (zero dependency on AUTOSAR `Std_Types.h` / `Platform_Types.h`) before automating code generation in `py-apx`:
-  * Add `example/static_simple_client/` as a hand-written static counterpart to `example/simple_client/`.
-  * Add a comprehensive hand-written reference static node covering the v0.5.0 APX IDL v1.3 subset: scalars (`c/C/s/S/l/L/q/Q/b/B`), range limits, records (`{...}`), fixed arrays (`[N]`), dynamic arrays (`[N*]`), fixed/dynamic strings (`a`/`A`), receive callbacks (`_Cbk.h`), `.cin`/`.cout` connection counts, and pre-compressed + pre-signed definitions.
+  * Create `example/static_nodes/` to organize hand-written static node examples, starting with `example/static_nodes/simple_client/` as a static counterpart to `example/simple_client/`.
+  * Add comprehensive hand-written reference static node examples under `example/static_nodes/` covering the v0.5.0 APX IDL v1.3 subset: scalars (`c/C/s/S/l/L/q/Q/b/B`), range limits, records (`{...}`), fixed arrays (`[N]`), dynamic arrays (`[N*]`), fixed/dynamic strings (`a`/`A`), receive callbacks (`_Cbk.h`), `.cin`/`.cout` connection counts, and pre-compressed + pre-signed definitions.
   * Enforce symmetric endpoint validation ("dumb pipes, smart endpoints") on both `Write` and `Read` / callback dispatch (`APX_VALUE_RANGE_ERROR`, `APX_VALUE_LENGTH_ERROR`, `APX_INVALID_ARGUMENT_ERROR`).
   * Exercise the `adt_partition`-inspired const offset table + per-port function-pointer dispatch table so batched multi-port writes and nodes with many require-port callbacks scale cleanly without giant `switch` statements or shared stack `union` bloat.
 * Add `pytest` end-to-end tests exercising static ↔ dynamic and static ↔ static communication through `apx-server` (including signature enforcement and Level 1/2 cache hits) under ASan and TSan.
@@ -43,6 +43,42 @@ See [Static APX Nodes and Client Library Packaging](design/static_nodes_spec.md)
 * Convert `apx_core` public include directories to `$<BUILD_INTERFACE:...>` / `$<INSTALL_INTERFACE:...>` and install public client headers.
 * Export `apx::apx_core` and install `apxConfig.cmake` / `apxConfigVersion.cmake` supporting both static installs (`BUILD_SHARED_LIBS=OFF`) and `add_subdirectory` / `FetchContent` integration on Linux and Windows (MSVC).
 * Verify with an out-of-tree CMake consumer build compiling and linking a static node against an installed `apx_core`.
+
+## 4. Strict NDJSON Output Mode and Port Connector Count Events in `apx-node`
+
+Add a `--ndjson` CLI option to `apx-node` (`app/apx_node/`) that switches `stdout` into a strict, line-delimited JSON event stream for `pytest` harnesses and machine-readable tooling, while keeping default human-readable output unchanged when `--ndjson` is omitted.
+
+* **Strict `stdout` / `stderr` separation (`--ndjson`)**:
+  * Every line written to `stdout` must be a complete single-line JSON object terminated by `\n`, immediately flushed (`fflush(stdout)`), and serialized under an output mutex so background receiver and JSON control threads never interleave partial lines.
+  * Suppress human-readable startup/progress banners (`Initializing APX connection...`, `Parsing...`, `Starting JSON message server...`) from `stdout`.
+  * Route CLI/file diagnostics, parser errors/warnings, and JSON control write failures (`app/apx_node/src/json_server_connection.c`) to `stderr`.
+* **NDJSON Event Schema (lowercase `snake_case`, consistent with `apx-mon --json` and `apx-log --json`)**:
+  * **Lifecycle & server error events**:
+    ```json
+    {"event":"connected"}
+    {"event":"disconnected"}
+    {"event":"error","node":"Sensor","code":70,"message":"Signature verification failure"}
+    ```
+    (`"node"` is omitted when the server error is not node-scoped.)
+  * **Require-port signal updates** (preserving native JSON types for scalars, strings, arrays, and records, and keeping the existing `.cin` guard that suppresses unprovided `count == 0` initial bounce-back values):
+    ```json
+    {"event":"signal","node":"Display","port":"VehicleSpeed","value":256}
+    ```
+  * **Port connector count updates (`.cin` / `.cout`)**:
+    ```json
+    {"event":"port_count","node":"Display","port":"VehicleSpeed","direction":"require","count":1}
+    {"event":"port_count","node":"Sensor","port":"VehicleSpeed","direction":"provide","count":1}
+    ```
+* **Delta-from-Zero `.cin` / `.cout` Emission Semantics**:
+  * Track each port's last-reported connector count starting from `0`.
+  * On initial `.cin` / `.cout` synchronization, emit `"port_count"` immediately for any port already having `count > 0` while leaving unconnected (`0 -> 0`) ports quiet.
+  * On subsequent `.cin` / `.cout` updates, emit one `"port_count"` record per port whose count changed from its previously reported value (including `1 -> 0` when the last peer disconnects).
+  * On disconnect from `apx-server`, reset tracked counts to `0` (emitting `"count": 0` for any port previously `> 0` before `{"event":"disconnected"}`) so reconnects report `0 -> count` transitions accurately.
+* **Dynamic Client Port-Count Listener Support in `apx_core`**:
+  * Extend `apx_client_event_listener_t` (`apx_core/include/apx/event_listener.h`, `apx_core/src/client.c`, `apx_core/src/node_instance.c`) to dispatch dynamic-node `.cout` / `.cin` port-count notifications (`provide_port_count_change` / `require_port_count_change` or unified port-count callback) without holding internal mutexes.
+* **Verification & Docs**:
+  * Add `apx_unit` tests for dynamic client `.cin` / `.cout` event listener callbacks and `pytest` tests verifying strict `json.loads()` line-by-line parsing, lifecycle events, multi-node `"node"` disambiguation, and `0 -> 1 -> 2 -> 1 -> 0` `.cin` / `.cout` transitions under ASan and TSan.
+  * Document `--ndjson` and its event schema in `apx-node --help` and `docs/`.
 
 ---
 

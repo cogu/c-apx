@@ -312,9 +312,9 @@ Before tagging `c-apx v0.5.0` and starting the `py-apx` generator work:
    * RMFP 1.0 rejection when attaching a pre-compressed static node.
    * Mixed client with both static and dynamic nodes on one `apx_client_t`.
    * Symmetric validation tests covering `APX_VALUE_RANGE_ERROR`, `APX_VALUE_LENGTH_ERROR`, and `APX_INVALID_ARGUMENT_ERROR` on both `Write` and `Read` / callback dispatch.
-2. **Hand-written reference examples**:
-   * `example/static_simple_client/`: static counterpart to `example/simple_client`.
-   * Reference static node covering scalars (`c/C/s/S/l/L/q/Q/b/B`), range limits, records, fixed arrays, dynamic arrays (`[N*]`), fixed/dynamic strings (`a`/`A`), `_Cbk.h`, `.cin`/`.cout`, and pre-compressed + pre-signed definition.
+2. **Hand-written reference examples (`example/static_nodes/`)**:
+   * `example/static_nodes/simple_client/`: static counterpart to `example/simple_client`.
+   * Additional reference static node examples under `example/static_nodes/` covering scalars (`c/C/s/S/l/L/q/Q/b/B`), range limits, records, fixed arrays, dynamic arrays (`[N*]`), fixed/dynamic strings (`a`/`A`), `_Cbk.h`, `.cin`/`.cout`, and pre-compressed + pre-signed definitions.
 3. **End-to-end integration tests (`pytest`)**:
    * Static client ↔ `apx-server` ↔ dynamic `apx-node`.
    * Static client ↔ `apx-server` ↔ static client.
