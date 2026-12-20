@@ -37,7 +37,8 @@
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE CONSTANTS AND DATA TYPES
 //////////////////////////////////////////////////////////////////////////////
-#define CHUNK_MAX_SIZE (64u * 1024u)
+#define FILE_WRITE_HEADER_OVERHEAD (APX_LOG_HEADER_SIZE + 4u)
+#define CHUNK_MAX_SIZE ((64u * 1024u) - FILE_WRITE_HEADER_OVERHEAD)
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTION PROTOTYPES
@@ -47,6 +48,7 @@ static inline void pack_le_u32(uint8_t *p, uint32_t v);
 static inline void pack_le_u64(uint8_t *p, uint64_t v);
 static uint32_t encode_string16(uint8_t *dst, const char *str);
 static void generate_stream_id(uint8_t stream_id[16]);
+static uint32_t get_max_file_write_chunk_size(apx_log_streamer_t *self);
 static apx_error_t emit_event_direct(apx_log_streamer_t *self, uint16_t event_type, uint16_t event_flags,
   uint64_t sequence, uint64_t timestamp_ns, uint32_t connection_id, uint32_t object_id, const uint8_t *payload,
   uint32_t payload_size);
@@ -436,14 +438,15 @@ apx_error_t apx_log_streamer_enqueue_file_write(apx_log_streamer_t *self, uint32
   }
   uint32_t file_id = find_or_register_file_id(self, connection_id, address);
 
-  // Chunk writes if size exceeds CHUNK_MAX_SIZE
+  // Chunk writes so each event fits within the negotiated FileStream block size
+  uint32_t const max_chunk = get_max_file_write_chunk_size(self);
   uint32_t remaining = size;
   uint32_t cur_offset = offset;
   uint32_t data_idx = 0u;
 
   while (remaining > 0u)
   {
-    uint32_t chunk_size = remaining > CHUNK_MAX_SIZE ? CHUNK_MAX_SIZE : remaining;
+    uint32_t chunk_size = remaining > max_chunk ? max_chunk : remaining;
     uint32_t payload_size = 4u + chunk_size;
     uint8_t *payload = (uint8_t *)malloc(payload_size);
     if (payload == NULL)
@@ -672,6 +675,32 @@ static void generate_stream_id(uint8_t stream_id[16])
     t = (t * 6364136223846793005ULL) + 1ULL;
     stream_id[i] = (uint8_t)(t >> 32);
   }
+}
+
+static uint32_t get_max_file_write_chunk_size(apx_log_streamer_t *self)
+{
+  uint32_t max_chunk = CHUNK_MAX_SIZE;
+  if ((self != NULL) && (self->session != NULL))
+  {
+    apx_file_manager_t *fm = apx_monitor_session_get_file_manager(self->session);
+    if (fm != NULL)
+    {
+      apx_file_t *log_file = apx_file_manager_find_local_file_by_name(fm, APX_SERVER_LOG_FILE_NAME);
+      if ((log_file != NULL) && apx_file_is_stream(log_file))
+      {
+        uint32_t const block_size = apx_file_get_stream_block_size(log_file);
+        if (block_size > FILE_WRITE_HEADER_OVERHEAD)
+        {
+          uint32_t const stream_max = block_size - FILE_WRITE_HEADER_OVERHEAD;
+          if (stream_max < max_chunk)
+          {
+            max_chunk = stream_max;
+          }
+        }
+      }
+    }
+  }
+  return max_chunk;
 }
 
 static apx_error_t emit_event_direct(apx_log_streamer_t *self, uint16_t event_type, uint16_t event_flags,
@@ -1057,11 +1086,12 @@ static void generate_snapshot(apx_log_streamer_t *self)
                 apx_size_t def_size = apx_node_instance_get_definition_size(node);
                 if (def_data != NULL && def_size > 0u)
                 {
+                  uint32_t const max_chunk = get_max_file_write_chunk_size(self);
                   uint32_t rem = (uint32_t)def_size;
                   uint32_t cur_off = 0u;
                   while (rem > 0u)
                   {
-                    uint32_t csize = rem > CHUNK_MAX_SIZE ? CHUNK_MAX_SIZE : rem;
+                    uint32_t csize = rem > max_chunk ? max_chunk : rem;
                     uint32_t write_payload_size = 4u + csize;
                     uint8_t *write_payload = (uint8_t *)malloc(write_payload_size);
                     if (write_payload != NULL)
@@ -1097,23 +1127,32 @@ static void generate_snapshot(apx_log_streamer_t *self)
                     uint8_t *snap = apx_node_data_take_provide_port_data_snapshot(nd);
                     if (snap != NULL)
                     {
-                      uint32_t write_payload_size = 4u + (uint32_t)snap_size;
-                      uint8_t *write_payload = (uint8_t *)malloc(write_payload_size);
-                      if (write_payload != NULL)
+                      uint32_t const max_chunk = get_max_file_write_chunk_size(self);
+                      uint32_t rem = (uint32_t)snap_size;
+                      uint32_t cur_off = 0u;
+                      while (rem > 0u)
                       {
-                        pack_le_u32(write_payload + 0, 0u);
-                        memcpy(write_payload + 4, snap, snap_size);
-                        uint64_t seq;
-                        MUTEX_LOCK(self->lock);
-                        seq = ++self->sequence;
-                        MUTEX_UNLOCK(self->lock);
-                        uint64_t now_ns = apx_get_monotonic_time_ns();
-                        uint64_t rel_ns =
-                          now_ns >= self->monotonic_origin_ns ? (now_ns - self->monotonic_origin_ns) : 0ULL;
-                        emit_event_direct(self, APX_LOG_EVENT_FILE_WRITE,
-                          APX_LOG_FLAG_SNAPSHOT | APX_LOG_FLAG_INITIAL_VALUE, seq, rel_ns, conn_id, file_id,
-                          write_payload, write_payload_size);
-                        free(write_payload);
+                        uint32_t const csize = (rem > max_chunk) ? max_chunk : rem;
+                        uint32_t const write_payload_size = 4u + csize;
+                        uint8_t *write_payload = (uint8_t *)malloc(write_payload_size);
+                        if (write_payload != NULL)
+                        {
+                          pack_le_u32(write_payload + 0, cur_off);
+                          memcpy(write_payload + 4, snap + cur_off, csize);
+                          uint64_t seq;
+                          MUTEX_LOCK(self->lock);
+                          seq = ++self->sequence;
+                          MUTEX_UNLOCK(self->lock);
+                          uint64_t now_ns = apx_get_monotonic_time_ns();
+                          uint64_t rel_ns =
+                            now_ns >= self->monotonic_origin_ns ? (now_ns - self->monotonic_origin_ns) : 0ULL;
+                          emit_event_direct(self, APX_LOG_EVENT_FILE_WRITE,
+                            APX_LOG_FLAG_SNAPSHOT | APX_LOG_FLAG_INITIAL_VALUE, seq, rel_ns, conn_id, file_id,
+                            write_payload, write_payload_size);
+                          free(write_payload);
+                        }
+                        cur_off += csize;
+                        rem -= csize;
                       }
                       free(snap);
                     }
