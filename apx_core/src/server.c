@@ -891,8 +891,8 @@ static void apx_server_attach_and_start_connection(apx_server_t *self, apx_serve
 {
   if (apx_connection_manager_get_num_connections(&self->connection_manager) < self->max_concurrent_connections)
   {
-    apx_connection_manager_attach(&self->connection_manager, new_connection);
     apx_server_connection_set_server(new_connection, self);
+    apx_connection_manager_attach(&self->connection_manager, new_connection);
     apx_server_trigger_connected_event(self, new_connection);
     apx_connection_base_start(&new_connection->base);
   }

@@ -881,13 +881,14 @@ static void generate_snapshot(apx_log_streamer_t *self)
   bool snapshot_allocation_failed = false;
   apx_server_take_global_lock(server);
 
-  // Iterate over active connections in the server
-  adt_list_t const *connections = &server->connection_manager.active_connections;
-  adt_list_elem_t *iter = adt_list_iter_first(connections);
-  while (iter != NULL)
+  // Iterate over a thread-safe snapshot of active connections in the server
+  adt_ary_t connections;
+  adt_ary_create(&connections, NULL);
+  int32_t const num_connections =
+    apx_connection_manager_get_active_connections(&server->connection_manager, &connections);
+  for (int32_t conn_idx = 0; conn_idx < num_connections; ++conn_idx)
   {
-    apx_server_connection_t *conn = (apx_server_connection_t *)iter->pItem;
-    iter = adt_list_iter_next(iter);
+    apx_server_connection_t *conn = (apx_server_connection_t *)adt_ary_value(&connections, conn_idx);
     if (conn == NULL || apx_server_connection_get_connection_type(conn) == APX_CONNECTION_TYPE_MONITOR)
     {
       continue;
@@ -1127,6 +1128,7 @@ static void generate_snapshot(apx_log_streamer_t *self)
       adt_ary_destroy(&files);
     }
   }
+  adt_ary_destroy(&connections);
   apx_server_release_global_lock(server);
   if (snapshot_allocation_failed)
   {

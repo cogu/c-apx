@@ -154,10 +154,10 @@ void apx_connection_manager_attach(apx_connection_manager_t *self, apx_server_co
     uint32_t connection_id;
     SPINLOCK_ENTER(self->lock);
     connection_id = apx_connection_manager_generate_connection_id(self);
+    apx_server_connection_set_connection_id(connection, connection_id);
     adt_list_insert_unique(&self->active_connections, connection);
     self->num_connections++;
     SPINLOCK_LEAVE(self->lock);
-    apx_server_connection_set_connection_id(connection, connection_id);
     apx_server_connection_connected_notification(connection);
     if (connection->parent != NULL)
     {
@@ -190,12 +190,37 @@ apx_server_connection_t *apx_connection_manager_get_last_connection(apx_connecti
 {
   if (self != NULL)
   {
+    apx_server_connection_t *retval = NULL;
+    SPINLOCK_ENTER(((apx_connection_manager_t *)self)->lock);
     if (adt_list_is_empty(&self->active_connections) == false)
     {
-      return (apx_server_connection_t *)adt_list_last(&self->active_connections);
+      retval = (apx_server_connection_t *)adt_list_last(&self->active_connections);
     }
+    SPINLOCK_LEAVE(((apx_connection_manager_t *)self)->lock);
+    return retval;
   }
   return NULL;
+}
+
+int32_t apx_connection_manager_get_active_connections(apx_connection_manager_t *self, adt_ary_t *array)
+{
+  int32_t count = 0;
+  if ((self != NULL) && (array != NULL))
+  {
+    SPINLOCK_ENTER(self->lock);
+    adt_list_elem_t *iter = adt_list_iter_first(&self->active_connections);
+    while (iter != NULL)
+    {
+      if (iter->pItem != NULL)
+      {
+        adt_ary_push(array, iter->pItem);
+        count++;
+      }
+      iter = adt_list_iter_next(iter);
+    }
+    SPINLOCK_LEAVE(self->lock);
+  }
+  return count;
 }
 
 uint32_t apx_connection_manager_get_num_connections(apx_connection_manager_t *self)
@@ -450,6 +475,8 @@ static void apx_connection_manager_cleanup_task_main(apx_connection_manager_t *s
     if (server != NULL)
     {
       apx_server_flush_events(server);
+      apx_server_take_global_lock(server);
+      apx_server_release_global_lock(server);
     }
     apx_connection_base_delete(&serverConnection->base);
     if (server != NULL)

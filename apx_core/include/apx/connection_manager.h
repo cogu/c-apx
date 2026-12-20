@@ -14,6 +14,7 @@
 //////////////////////////////////////////////////////////////////////////////
 // INCLUDES
 //////////////////////////////////////////////////////////////////////////////
+#include "adt_ary.h"
 #include "adt_list.h"
 #include "adt_set.h"
 #include "apx/server_connection.h"
@@ -59,6 +60,7 @@ void apx_connection_manager_stop(apx_connection_manager_t *self);
 void apx_connection_manager_attach(apx_connection_manager_t *self, apx_server_connection_t *connection);
 void apx_connection_manager_detach(apx_connection_manager_t *self, apx_server_connection_t *connection);
 apx_server_connection_t *apx_connection_manager_get_last_connection(apx_connection_manager_t const *self);
+int32_t apx_connection_manager_get_active_connections(apx_connection_manager_t *self, adt_ary_t *array);
 uint32_t apx_connection_manager_get_num_connections(apx_connection_manager_t *self);
 void apx_connection_manager_set_handshake_timeout_ms(apx_connection_manager_t *self, uint32_t timeout_ms);
 uint32_t apx_connection_manager_get_handshake_timeout_ms(apx_connection_manager_t const *self);

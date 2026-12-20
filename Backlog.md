@@ -25,8 +25,9 @@ See [Static APX Nodes and Client Library Packaging](design/static_nodes_spec.md)
 * Lazily initialize `parser` / `compiler` / `istream` in `apx_node_manager_t` and expose `apx_client_attach_static_node()` on `apx_client_t` (supporting multiple static nodes and mixed static + dynamic nodes on one client).
 * Add `apx_unit` (`testsocket`) coverage for plain, compressed, signed, `.cin`/`.cout`, RMFP 1.0 compression rejection, and mixed static/dynamic clients.
 
-## 2. Hand-Written Reference Static Nodes & End-to-End Verification
+## 2. Hand-Written Reference Static Nodes & End-to-End Verification (Completed)
 
+* **Status:** Completed. Added pure-C99 golden reference static nodes under `example/static_nodes/`: `example/static_nodes/simple_client/` (`ApxNode_SimpleClient` + `static-simple-client`) and `example/static_nodes/reference_nodes/` (`ApxNode_RefProvider` with pre-compressed/no-raw-text + pre-signed ECDSA P-256 ROM definition, `ApxNode_RefConsumer` with $O(\log N)$ partition dispatch mixing 17 callback ports and 2 polled ports, `RefNodes_Types.h`, `static-ref-provider`, and `static-ref-consumer`) enforcing symmetric endpoint validation (`APX_VALUE_RANGE_ERROR`, `APX_VALUE_LENGTH_ERROR`, `APX_VALUE_CONVERSION_ERROR`, `APX_INVALID_ARGUMENT_ERROR`); added C unit & VM wire-parity tests (`example/static_nodes/test/testsuite_reference_static_nodes.c`) and multi-process `pytest` tests (`tests/test_static_nodes.py`); also fixed a pre-existing `active_connections` TSan data race in `apx_monitor_extension` (`log_streamer.c`, `diag_dispatcher.c`, `connection_manager.c`).
 * **Design Proposal**: [design/static_nodes_spec.md](design/static_nodes_spec.md#5-generated--hand-written-apxnode_name-code-contract)
 * Establish the pure-C99 + `apx_error_t` generated-node contract (zero dependency on AUTOSAR `Std_Types.h` / `Platform_Types.h`) before automating code generation in `py-apx`:
   * Create `example/static_nodes/` to organize hand-written static node examples, starting with `example/static_nodes/simple_client/` as a static counterpart to `example/simple_client/`.

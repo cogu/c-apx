@@ -1,0 +1,4 @@
+APX/1.3
+N"SimpleClient"
+P"IsVehicleMoving"b:=0
+R"VehicleSpeed"S:=0

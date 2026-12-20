@@ -246,6 +246,8 @@ def _find_binary(env_var: str, app_name: str, subdir: str = "app") -> str:
     build_dir_env = os.environ.get("APX_BUILD_DIR")
     if build_dir_env:
         base = Path(build_dir_env).resolve() / subdir
+        for n in names_to_try:
+            candidate_paths.append(base / n)
         for d in dir_names:
             for n in names_to_try:
                 candidate_paths.append(base / d / n)
@@ -259,6 +261,8 @@ def _find_binary(env_var: str, app_name: str, subdir: str = "app") -> str:
 
     for preset in presets:
         base = repo_root / "build" / preset / subdir if preset else repo_root / "build" / subdir
+        for n in names_to_try:
+            candidate_paths.append(base / n)
         for d in dir_names:
             for n in names_to_try:
                 candidate_paths.append(base / d / n)
@@ -313,6 +317,30 @@ def apx_mon_bin() -> str:
 def simple_client_bin() -> str:
     """Finds the simple-client example executable from environment or build directories."""
     return _find_binary("APX_SIMPLE_CLIENT_BIN", "simple-client", subdir="example")
+
+
+@pytest.fixture(scope="session")
+def static_simple_client_bin() -> str:
+    """Finds the static-simple-client example executable from environment or build directories."""
+    return _find_binary(
+        "APX_STATIC_SIMPLE_CLIENT_BIN", "static-simple-client", subdir="example/static_nodes/simple_client"
+    )
+
+
+@pytest.fixture(scope="session")
+def static_ref_provider_bin() -> str:
+    """Finds the static-ref-provider example executable from environment or build directories."""
+    return _find_binary(
+        "APX_STATIC_REF_PROVIDER_BIN", "static-ref-provider", subdir="example/static_nodes/reference_nodes"
+    )
+
+
+@pytest.fixture(scope="session")
+def static_ref_consumer_bin() -> str:
+    """Finds the static-ref-consumer example executable from environment or build directories."""
+    return _find_binary(
+        "APX_STATIC_REF_CONSUMER_BIN", "static-ref-consumer", subdir="example/static_nodes/reference_nodes"
+    )
 
 
 @pytest.fixture(scope="session")

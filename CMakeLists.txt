@@ -503,6 +503,7 @@ if(NOT UNIT_TEST)
     add_subdirectory(app/apx_log)
     if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_CONFIGURATION_TYPES)
         add_subdirectory(example/simple_client)
+        add_subdirectory(example/static_nodes)
     endif()
 endif()
 if(APX_BUILD_SERVER)
@@ -547,6 +548,10 @@ if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
             app/apx_server/src/server_cfg.c
             ${GENERATED_EXTENSIONS_CFG}
             app/apx_server/test/testsuite_server_cfg.c
+            example/static_nodes/simple_client/src/ApxNode_SimpleClient.c
+            example/static_nodes/reference_nodes/src/ApxNode_RefProvider.c
+            example/static_nodes/reference_nodes/src/ApxNode_RefConsumer.c
+            example/static_nodes/test/testsuite_reference_static_nodes.c
         )
         get_property(APX_SERVER_EXT_LIBS GLOBAL PROPERTY APX_SERVER_REGISTERED_TARGETS)
         target_link_libraries(apx_unit PRIVATE
@@ -561,6 +566,8 @@ if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
             "${CMAKE_CURRENT_SOURCE_DIR}/app/apx_mon/include"
             "${CMAKE_CURRENT_SOURCE_DIR}/app/apx_log/include"
             "${CMAKE_CURRENT_SOURCE_DIR}/app/apx_server/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/example/static_nodes/simple_client/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/example/static_nodes/reference_nodes/include"
         )
         target_compile_definitions(apx_unit PRIVATE UNIT_TEST)
 

@@ -857,12 +857,13 @@ static void handle_get_server_info(
   uint32_t route_count = 0u;
 
   MUTEX_LOCK(server->global_lock);
-  adt_list_t const *connections = &server->connection_manager.active_connections;
-  adt_list_elem_t *iter = adt_list_iter_first(connections);
-  while (iter != NULL)
+  adt_ary_t connections;
+  adt_ary_create(&connections, NULL);
+  int32_t const num_connections =
+    apx_connection_manager_get_active_connections(&server->connection_manager, &connections);
+  for (int32_t i = 0; i < num_connections; ++i)
   {
-    apx_server_connection_t *conn = (apx_server_connection_t *)iter->pItem;
-    iter = adt_list_iter_next(iter);
+    apx_server_connection_t *conn = (apx_server_connection_t *)adt_ary_value(&connections, i);
     if (conn != NULL)
     {
       conn_count++;
@@ -873,6 +874,7 @@ static void handle_get_server_info(
       }
     }
   }
+  adt_ary_destroy(&connections);
 
   // Count active provider-to-requirer routes from port_signature_map
   adt_hash_t *map = &server->port_signature_map.internal_map;
@@ -944,12 +946,13 @@ static void handle_list_connections(
     if (snapshot != NULL)
     {
       MUTEX_LOCK(server->global_lock);
-      adt_list_t const *connections = &server->connection_manager.active_connections;
-      adt_list_elem_t *iter = adt_list_iter_first(connections);
-      while (iter != NULL)
+      adt_ary_t connections;
+      adt_ary_create(&connections, NULL);
+      int32_t const num_connections =
+        apx_connection_manager_get_active_connections(&server->connection_manager, &connections);
+      for (int32_t i = 0; i < num_connections; ++i)
       {
-        apx_server_connection_t *conn = (apx_server_connection_t *)iter->pItem;
-        iter = adt_list_iter_next(iter);
+        apx_server_connection_t *conn = (apx_server_connection_t *)adt_ary_value(&connections, i);
         if (conn != NULL)
         {
           apx_diag_conn_item_t *item = (apx_diag_conn_item_t *)malloc(sizeof(apx_diag_conn_item_t));
@@ -965,6 +968,7 @@ static void handle_list_connections(
           }
         }
       }
+      adt_ary_destroy(&connections);
       MUTEX_UNLOCK(server->global_lock);
       adt_ary_push(&self->snapshots, snapshot);
       snapshot_id = snapshot->snapshot_id;
@@ -1092,12 +1096,13 @@ static void handle_list_nodes(
     if (snapshot != NULL)
     {
       MUTEX_LOCK(server->global_lock);
-      adt_list_t const *connections = &server->connection_manager.active_connections;
-      adt_list_elem_t *iter = adt_list_iter_first(connections);
-      while (iter != NULL)
+      adt_ary_t connections;
+      adt_ary_create(&connections, NULL);
+      int32_t const num_connections =
+        apx_connection_manager_get_active_connections(&server->connection_manager, &connections);
+      for (int32_t i = 0; i < num_connections; ++i)
       {
-        apx_server_connection_t *conn = (apx_server_connection_t *)iter->pItem;
-        iter = adt_list_iter_next(iter);
+        apx_server_connection_t *conn = (apx_server_connection_t *)adt_ary_value(&connections, i);
         if (conn != NULL && apx_server_connection_get_connection_type(conn) != APX_CONNECTION_TYPE_MONITOR)
         {
           uint32_t conn_id = apx_server_connection_get_connection_id(conn);
@@ -1131,6 +1136,7 @@ static void handle_list_nodes(
           }
         }
       }
+      adt_ary_destroy(&connections);
       MUTEX_UNLOCK(server->global_lock);
       adt_ary_push(&self->snapshots, snapshot);
       snapshot_id = snapshot->snapshot_id;
@@ -2162,11 +2168,13 @@ static apx_error_t resolve_node(apx_server_t *server, char const *selector, apx_
   {
     return APX_INVALID_NAME_ERROR;
   }
-  adt_list_elem_t *iter = adt_list_iter_first(&server->connection_manager.active_connections);
-  while (iter != NULL)
+  adt_ary_t connections;
+  adt_ary_create(&connections, NULL);
+  int32_t const num_connections =
+    apx_connection_manager_get_active_connections(&server->connection_manager, &connections);
+  for (int32_t i = 0; i < num_connections; ++i)
   {
-    apx_server_connection_t *connection = (apx_server_connection_t *)iter->pItem;
-    iter = adt_list_iter_next(iter);
+    apx_server_connection_t *connection = (apx_server_connection_t *)adt_ary_value(&connections, i);
     if (connection != NULL && apx_server_connection_get_connection_type(connection) != APX_CONNECTION_TYPE_MONITOR &&
       (separator == NULL || apx_server_connection_get_connection_id(connection) == connection_id))
     {
@@ -2177,12 +2185,14 @@ static apx_error_t resolve_node(apx_server_t *server, char const *selector, apx_
         if (*out_node != NULL)
         {
           *out_node = NULL;
+          adt_ary_destroy(&connections);
           return APX_AMBIGUOUS_NODE_ERROR;
         }
         *out_node = node;
       }
     }
   }
+  adt_ary_destroy(&connections);
   return *out_node != NULL ? APX_NO_ERROR : APX_NOT_FOUND_ERROR;
 }
 
@@ -2192,12 +2202,14 @@ static apx_node_instance_t *find_node_in_server(apx_server_t *server, const char
   {
     return NULL;
   }
-  adt_list_t const *connections = &server->connection_manager.active_connections;
-  adt_list_elem_t *iter = adt_list_iter_first(connections);
-  while (iter != NULL)
+  adt_ary_t connections;
+  adt_ary_create(&connections, NULL);
+  int32_t const num_connections =
+    apx_connection_manager_get_active_connections(&server->connection_manager, &connections);
+  apx_node_instance_t *found = NULL;
+  for (int32_t i = 0; i < num_connections; ++i)
   {
-    apx_server_connection_t *conn = (apx_server_connection_t *)iter->pItem;
-    iter = adt_list_iter_next(iter);
+    apx_server_connection_t *conn = (apx_server_connection_t *)adt_ary_value(&connections, i);
     if (conn != NULL)
     {
       apx_node_manager_t *node_mgr = apx_server_connection_get_node_manager(conn);
@@ -2206,10 +2218,12 @@ static apx_node_instance_t *find_node_in_server(apx_server_t *server, const char
         apx_node_instance_t *node = apx_node_manager_find(node_mgr, node_name);
         if (node != NULL)
         {
-          return node;
+          found = node;
+          break;
         }
       }
     }
   }
-  return NULL;
+  adt_ary_destroy(&connections);
+  return found;
 }

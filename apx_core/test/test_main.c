@@ -78,6 +78,7 @@ CuSuite *testsuite_apx_diag_client_file(void);
 CuSuite *testsuite_server_cfg(void);
 CuSuite *testsuite_log_file(void);
 CuSuite *testsuite_log_event(void);
+CuSuite *testsuite_reference_static_nodes(void);
 
 void RunAllTests(void)
 {
@@ -147,6 +148,7 @@ void RunAllTests(void)
   CuSuiteAddSuite(suite, testsuite_server_cfg());
   CuSuiteAddSuite(suite, testsuite_log_file());
   CuSuiteAddSuite(suite, testsuite_log_event());
+  CuSuiteAddSuite(suite, testsuite_reference_static_nodes());
 
    // Run Tests
   CuSuiteRun(suite);
