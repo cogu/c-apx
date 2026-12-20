@@ -5,9 +5,9 @@
 
 ---
 
-# Release v0.5.0 (Static Nodes & Client Library)
+# Release v0.5.0 (Static APX Nodes)
 
-The focus of v0.5.0 is adding hosted static APX node support to `apx_core`, validating the C contract with hand-written reference `ApxNode_*` implementations, and making `apx_core` cleanly buildable and installable as a standalone C/C++ client library.
+The focus of v0.5.0 is adding hosted static APX node support to `apx_core` and validating the pure-C99 contract with hand-written reference `ApxNode_*` implementations.
 
 See [Static APX Nodes and Client Library Packaging](design/static_nodes_spec.md) for the full design proposal.
 
@@ -27,7 +27,7 @@ See [Static APX Nodes and Client Library Packaging](design/static_nodes_spec.md)
 
 ## 2. Hand-Written Reference Static Nodes & End-to-End Verification (Completed)
 
-* **Status:** Completed. Added pure-C99 golden reference static nodes under `example/static_nodes/`: `example/static_nodes/simple_client/` (`ApxNode_SimpleClient` + `static-simple-client`) and `example/static_nodes/reference_nodes/` (`ApxNode_RefProvider` with pre-compressed/no-raw-text + pre-signed ECDSA P-256 ROM definition, `ApxNode_RefConsumer` with $O(\log N)$ partition dispatch mixing 17 callback ports and 2 polled ports, `RefNodes_Types.h`, `static-ref-provider`, and `static-ref-consumer`) enforcing symmetric endpoint validation (`APX_VALUE_RANGE_ERROR`, `APX_VALUE_LENGTH_ERROR`, `APX_VALUE_CONVERSION_ERROR`, `APX_INVALID_ARGUMENT_ERROR`); added C unit & VM wire-parity tests (`example/static_nodes/test/testsuite_reference_static_nodes.c`) and multi-process `pytest` tests (`tests/test_static_nodes.py`); also fixed a pre-existing `active_connections` TSan data race in `apx_monitor_extension` (`log_streamer.c`, `diag_dispatcher.c`, `connection_manager.c`).
+* **Status:** Completed. Added pure-C99 golden reference static nodes under `example/static_nodes/`: `example/static_nodes/simple_client/` (`ApxNode_SimpleClient` + `static-simple-client`), `example/static_nodes/reference_nodes/` (`ApxNode_RefProvider` with pre-compressed/no-raw-text + pre-signed ECDSA P-256 ROM definition, `ApxNode_RefConsumer` with $O(\log N)$ partition dispatch mixing 18 callback ports and 2 polled ports, nested record `Coord2D_t` inside `VehiclePosition_t` using compositional `pack_*`/`unpack_*` helpers, `RefNodes_Types.h`, `static-ref-provider`, and `static-ref-consumer`), and `example/static_nodes/dynamic_bytes/` (`ApxNode_DynBytes` + `static-dyn-bytes` demonstrating 1-, 2-, and 4-byte dynamic byte-array length prefixes `B[128*]`, `B[4095*]`, `B[68000*]` and 32-bit ROM partition offsets), all enforcing symmetric endpoint validation (`APX_VALUE_RANGE_ERROR`, `APX_VALUE_LENGTH_ERROR`, `APX_VALUE_CONVERSION_ERROR`, `APX_BUFFER_BOUNDARY_ERROR`, `APX_INVALID_ARGUMENT_ERROR`); refactored shared helpers into `adt` (`adt_utf8`), `bstr` (`bstr_strlen`), and `cutil` (`pack.h` typed macros); added C unit & VM wire-parity tests (`testsuite_reference_static_nodes.c`, `testsuite_dyn_bytes_static_node.c`) and multi-process `pytest` tests (`tests/test_static_nodes.py`); and fixed pre-existing bugs uncovered along the way (`active_connections` TSan race in `apx_monitor_extension`, recursive nested-record flattening in `apx_core/src/data_element.c` + `port.c`, and >64 KiB `FileStream` chunk sizing in `log_streamer.c`).
 * **Design Proposal**: [design/static_nodes_spec.md](design/static_nodes_spec.md#5-generated--hand-written-apxnode_name-code-contract)
 * Establish the pure-C99 + `apx_error_t` generated-node contract (zero dependency on AUTOSAR `Std_Types.h` / `Platform_Types.h`) before automating code generation in `py-apx`:
   * Create `example/static_nodes/` to organize hand-written static node examples, starting with `example/static_nodes/simple_client/` as a static counterpart to `example/simple_client/`.
@@ -37,7 +37,13 @@ See [Static APX Nodes and Client Library Packaging](design/static_nodes_spec.md)
 * Add `pytest` end-to-end tests exercising static ↔ dynamic and static ↔ static communication through `apx-server` (including signature enforcement and Level 1/2 cache hits) under ASan and TSan.
 * Freeze the verified hand-written `ApxNode_*.c/.h` files as golden references for `py-apx` code generation.
 
-## 3. Standalone `apx_core` Library Build & CMake Package Install
+---
+
+# Release v0.5.1 (Standalone Client Library)
+
+The focus of v0.5.1 is making `apx_core` cleanly buildable and installable as a standalone C/C++ client library.
+
+## 1. Standalone `apx_core` Library Build & CMake Package Install
 
 * **Design Proposal**: [design/static_nodes_spec.md](design/static_nodes_spec.md#6-standalone-apx_core-library-build--cmake-packaging)
 * Add `APX_BUILD_APPS` (default `ON`) and `APX_BUILD_EXAMPLES` (default `ON`) CMake options so consumers can build only `apx_core`.
@@ -45,7 +51,13 @@ See [Static APX Nodes and Client Library Packaging](design/static_nodes_spec.md)
 * Export `apx::apx_core` and install `apxConfig.cmake` / `apxConfigVersion.cmake` supporting both static installs (`BUILD_SHARED_LIBS=OFF`) and `add_subdirectory` / `FetchContent` integration on Linux and Windows (MSVC).
 * Verify with an out-of-tree CMake consumer build compiling and linking a static node against an installed `apx_core`.
 
-## 4. Strict NDJSON Output Mode and Port Connector Count Events in `apx-node`
+---
+
+# Release v0.5.2 (`apx-node` NDJSON Output & Port Counts)
+
+The focus of v0.5.2 is adding a strict machine-readable NDJSON output mode and `.cin`/`.cout` connector count events to `apx-node`.
+
+## 1. Strict NDJSON Output Mode and Port Connector Count Events in `apx-node`
 
 Add a `--ndjson` CLI option to `apx-node` (`app/apx_node/`) that switches `stdout` into a strict, line-delimited JSON event stream for `pytest` harnesses and machine-readable tooling, while keeping default human-readable output unchanged when `--ndjson` is omitted.
 
