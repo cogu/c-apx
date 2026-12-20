@@ -344,6 +344,12 @@ def static_ref_consumer_bin() -> str:
 
 
 @pytest.fixture(scope="session")
+def static_dyn_bytes_bin() -> str:
+    """Finds the static-dyn-bytes example executable from environment or build directories."""
+    return _find_binary("APX_STATIC_DYN_BYTES_BIN", "static-dyn-bytes", subdir="example/static_nodes/dynamic_bytes")
+
+
+@pytest.fixture(scope="session")
 def apxmon_bin(apx_mon_bin: str) -> str:
     """Backward compatibility alias for apx_mon_bin."""
     return apx_mon_bin

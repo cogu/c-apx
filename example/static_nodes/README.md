@@ -13,6 +13,7 @@ These nodes also serve as the golden reference for future `py-apx` C99 static co
 | **SimpleClient** | `static-simple-client` | Uncompressed `.rodata` text | Unsigned | 1 provide, 1 require | Minimal static counterpart to `example/simple_client`; on-change provide write; `.cin`/`.cout` connection-count awareness (ignores unprovided init bounce-back). |
 | **RefProvider** | `static-ref-provider` | **Pre-compressed** zlib/DEFLATE bytes in `.rodata` (1464 -> 644 bytes; no raw `.apx` text in ROM) | **Pre-signed** (SHA-256 + ECDSA P-256) | 20 provide, 1 require | Full APX IDL v1.3 type coverage (including nested structs via compositional `pack_*` helpers); write-side range, length, and RFC-3629 UTF-8 validation; deterministic `padded_next` record layout; `.cout` subscription detection; optional `ConsumerAck` handshake. |
 | **RefConsumer** | `static-ref-consumer` | **Uncompressed** `.rodata` text | **Pre-signed** (SHA-256 + ECDSA P-256) | 1 provide, 20 require | Mirror of `RefProvider`; O(log N) ROM partition offset dispatch mixing **18 callback ports** with **2 `NULL`/polled ports** (`OdometerKm`, `CanFrameIdBytes`); compositional `unpack_*` helpers for nested structs; symmetric read/callback validation (`RefConsumer_OnReadError_Cbk`). |
+| **DynBytes** | `static-dyn-bytes` | Uncompressed `.rodata` text | Unsigned | 3 provide, 3 require | Dynamic byte-array length-prefix widths (`B[128*]` 1-byte `uint8_t`, `B[4095*]` 2-byte LE `uint16_t` for UDS payloads, `B[68000*]` 4-byte LE `uint32_t`); 32-bit ROM partition offset table (`> 64 KiB`); `NULL` zero-filled init data; zero-copy `Rqst` -> `Rsp` callbacks. |
 
 ## Directory Structure
 
@@ -33,8 +34,15 @@ example/static_nodes/
 │       ├── ApxNode_RefConsumer.c # Uncompressed + pre-signed consumer static node
 │       ├── provider_main.c       # Standalone provider executable (static-ref-provider)
 │       └── consumer_main.c       # Standalone consumer executable (static-ref-consumer)
+├── dynamic_bytes/
+│   ├── DynBytes.apx              # 6-port dynamic byte-array APX IDL v1.3 definition
+│   ├── include/                  # Capacity constants, public API, and zero-copy callbacks
+│   └── src/
+│       ├── ApxNode_DynBytes.c    # 1-, 2-, and 4-byte length prefixes + 32-bit offset table
+│       └── main.c                # Standalone echo executable (static-dyn-bytes)
 └── test/
-    └── testsuite_reference_static_nodes.c  # C unit tests (registered in apx_unit)
+    ├── testsuite_reference_static_nodes.c  # C unit tests for SimpleClient/RefProvider/RefConsumer
+    └── testsuite_dyn_bytes_static_node.c   # C unit tests for DynBytes (1/2/4-byte prefixes)
 ```
 
 ## Reference Node Details (`RefProvider` & `RefConsumer`)
@@ -71,6 +79,7 @@ Binaries are created at:
 - `build/clang-debug/example/static_nodes/simple_client/static-simple-client`
 - `build/clang-debug/example/static_nodes/reference_nodes/static-ref-provider`
 - `build/clang-debug/example/static_nodes/reference_nodes/static-ref-consumer`
+- `build/clang-debug/example/static_nodes/dynamic_bytes/static-dyn-bytes`
 
 ## Running
 
@@ -112,5 +121,5 @@ Binaries are created at:
 
 ## Automated Tests
 
-- **C Unit Tests (`apx_unit`)**: `example/static_nodes/test/testsuite_reference_static_nodes.c` tests symmetric validation error codes, partition dispatch with mixed callback/polled ports, and byte-for-byte wire parity between static C99 serialization and the dynamic APX VM.
-- **End-to-End Integration Tests (`pytest`)**: `tests/test_static_nodes.py` exercises `static-simple-client`, `static-ref-provider`, and `static-ref-consumer` against `apx-server` (including strict ECDSA signature verification, compressed definition upload, Level 2 binary cache reuse, and bidirectional static <-> dynamic interop with `apx-node`).
+- **C Unit Tests (`apx_unit`)**: `example/static_nodes/test/testsuite_reference_static_nodes.c` and `example/static_nodes/test/testsuite_dyn_bytes_static_node.c` test symmetric validation error codes, 16-bit and 32-bit partition dispatch, 1-/2-/4-byte dynamic array length prefixes, and byte-for-byte wire parity between static C99 serialization and the dynamic APX VM.
+- **End-to-End Integration Tests (`pytest`)**: `tests/test_static_nodes.py` exercises `static-simple-client`, `static-ref-provider`, `static-ref-consumer`, and `static-dyn-bytes` against `apx-server` (including strict ECDSA signature verification, compressed definition upload, Level 2 binary cache reuse, and bidirectional static <-> dynamic interop with `apx-node`).

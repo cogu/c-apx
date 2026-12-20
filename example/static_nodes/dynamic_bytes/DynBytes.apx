@@ -1,0 +1,11 @@
+APX/1.3
+N"DynBytes"
+T"SmallBytes_t"B[128*]
+T"UdsPayload_t"B[4095*]
+T"LargeBytes_t"B[68000*]
+P"SmallRsp"T["SmallBytes_t"]:={}
+P"UdsRsp"T["UdsPayload_t"]:={}
+P"LargeRsp"T["LargeBytes_t"]:={}
+R"SmallRqst"T["SmallBytes_t"]:={}
+R"UdsRqst"T["UdsPayload_t"]:={}
+R"LargeRqst"T["LargeBytes_t"]:={}

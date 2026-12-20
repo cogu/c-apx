@@ -477,3 +477,98 @@ def test_static_and_dynamic_bidirectional_complex_types(
     finally:
         static_cons.stop()
         dyn_snd.stop()
+
+
+def test_static_dyn_bytes_prefix_widths(
+    tmp_path: Path,
+    apx_server_bin: str,
+    apx_log_bin: str,
+    static_dyn_bytes_bin: str,
+):
+    """
+    Verify static-dyn-bytes <-> apx-server wire traffic (recorded via apx-log)
+    across all three dynamic byte-array length-prefix widths:
+      - SmallRsp (offset 0,    B[128*]):   1-byte uint8 prefix   (4     -> 04)
+      - UdsRsp   (offset 129,  B[4095*]):  2-byte uint16 LE      (300   -> 2c01)
+      - LargeRsp (offset 4226, B[68000*]): 4-byte uint32 LE      (66000 -> d0010100)
+    """
+    unix_sock = str(tmp_path / "apx.socket")
+    mon_sock = str(tmp_path / "monitor.socket")
+    dummy_def = Path(__file__).resolve().parent.parent / "example/static_nodes/dynamic_bytes/DynBytes.apx"
+
+    server = _start_custom_server(
+        tmp_path,
+        apx_server_bin,
+        {
+            "socket-server-extension": {"unix-file": unix_sock},
+            "monitor-extension": {"enabled": True, "socket-file": mon_sock},
+        },
+    )
+
+    apxlog_path = tmp_path / "dyn_bytes.apxlog"
+    log_proc = subprocess.Popen(
+        [apx_log_bin, "record", "-c", mon_sock, str(apxlog_path)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        preexec_fn=_set_pdeathsig,
+    )
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline and not apxlog_path.exists():
+        time.sleep(0.05)
+    assert apxlog_path.exists()
+    time.sleep(0.3)
+
+    static_node = None
+    try:
+        static_node = _spawn_process([static_dyn_bytes_bin, "-c", unix_sock, "--demo"], dummy_def)
+        assert static_node.wait_for_output("[DynBytes] Published demo responses", timeout=5.0), (
+            static_node.output + "\n" + static_node.stderr
+        )
+        static_node.process.wait(timeout=5.0)
+        assert static_node.process.returncode == 0, static_node.stderr
+        static_node = None
+        time.sleep(0.2)
+    finally:
+        if static_node is not None:
+            static_node.stop()
+        if log_proc.poll() is None:
+            log_proc.send_signal(signal.SIGINT)
+        log_out, log_err = log_proc.communicate(timeout=5.0)
+        server.stop()
+
+    assert log_proc.returncode == 0, (log_out, log_err)
+    assert server.process.returncode == 0, server.stderr
+
+    printed = subprocess.run(
+        [apx_log_bin, "print", "--json", str(apxlog_path)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10.0,
+    )
+    records = [json.loads(line) for line in printed.stdout.splitlines() if line.strip()]
+    out_pubs = [r for r in records if r.get("event") == "FILE_PUBLISH" and r.get("file_name") == "DynBytes.out"]
+    assert len(out_pubs) == 1
+    assert out_pubs[0]["file_size"] == 72230
+
+    # Reconstruct final DynBytes.out buffer from all recorded FILE_WRITE events
+    buf = bytearray(72230)
+    for r in records:
+        if (
+            r.get("event") == "FILE_WRITE"
+            and r.get("object_id") == out_pubs[0]["object_id"]
+            and r.get("connection_id") == out_pubs[0]["connection_id"]
+        ):
+            off = r["file_offset"]
+            raw = bytes.fromhex(r["data_hex"])
+            buf[off : off + len(raw)] = raw
+
+    # 1-byte prefix (SmallRsp @ 0): 4 -> 0x04 + [11 22 33 44]
+    assert buf[0:5] == bytes([0x04, 0x11, 0x22, 0x33, 0x44])
+    # 2-byte LE prefix (UdsRsp @ 129): 300 = 0x012C -> [2C 01] + [62 AB..AB F1]
+    assert buf[129:132] == bytes([0x2C, 0x01, 0x62])
+    assert buf[129 + 2 + 299] == 0xF1
+    # 4-byte LE prefix (LargeRsp @ 4226): 66000 = 0x000101D0 -> [D0 01 01 00] + [DE 5A..5A AD]
+    assert buf[4226:4231] == bytes([0xD0, 0x01, 0x01, 0x00, 0xDE])
+    assert buf[4226 + 4 + 65999] == 0xAD
