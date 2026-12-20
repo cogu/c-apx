@@ -29,9 +29,11 @@
 // PRIVATE CONSTANTS AND DATA TYPES
 //////////////////////////////////////////////////////////////////////////////
 #define TMP_BUF_SIZE 80
+#define MAX_FLATTEN_DEPTH 32u
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTION PROTOTYPES
 //////////////////////////////////////////////////////////////////////////////
+static apx_error_t clone_flattened_recursive(apx_data_element_t const *self, apx_data_element_t **out, uint32_t depth);
 static apx_error_t derive_hash_init_value(apx_data_element_t *self, dtl_av_t *parsed_av, dtl_hv_t **derived_hv);
 static adt_str_t *limits_to_string(apx_data_element_t const *self);
 static adt_str_t *array_to_string(apx_data_element_t const *self, bool normalized);
@@ -212,6 +214,16 @@ apx_data_element_t *apx_data_element_clone(apx_data_element_t *self)
     }
   }
   return clone;
+}
+
+apx_error_t apx_data_element_clone_flattened(apx_data_element_t const *self, apx_data_element_t **out)
+{
+  if ((self == NULL) || (out == NULL))
+  {
+    return APX_INVALID_ARGUMENT_ERROR;
+  }
+  *out = NULL;
+  return clone_flattened_recursive(self, out, 0u);
 }
 
 apx_error_t apx_data_element_set_name_bstr(apx_data_element_t *self, const uint8_t *begin, const uint8_t *end)
@@ -845,6 +857,24 @@ adt_str_t *apx_data_element_to_string(apx_data_element_t const *self, bool norma
       }
       adt_str_push(str, '}');
     }
+    else if (self->type_code == APX_TYPE_CODE_REF_PTR)
+    {
+      apx_data_element_t *derived_element = NULL;
+      if ((apx_data_element_derive_data_element(self, &derived_element, NULL) != APX_NO_ERROR) ||
+        (derived_element == NULL))
+      {
+        adt_str_delete(str);
+        return NULL;
+      }
+      adt_str_t *derived_signature = apx_data_element_to_string(derived_element, normalized);
+      if (derived_signature == NULL)
+      {
+        adt_str_delete(str);
+        return NULL;
+      }
+      adt_str_append(str, derived_signature);
+      adt_str_delete(derived_signature);
+    }
     else
     {
       char type_code = '\0';
@@ -931,6 +961,119 @@ adt_str_t *apx_data_element_to_string(apx_data_element_t const *self, bool norma
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTIONS
 //////////////////////////////////////////////////////////////////////////////
+
+static apx_error_t clone_flattened_recursive(apx_data_element_t const *self, apx_data_element_t **out, uint32_t depth)
+{
+  if (depth > MAX_FLATTEN_DEPTH)
+  {
+    return APX_TOO_MANY_REFERENCES_ERROR;
+  }
+  apx_data_element_t *derived_element = (apx_data_element_t *)self;
+  apx_data_element_t *parent_element = NULL;
+  if (self->type_code == APX_TYPE_CODE_REF_PTR)
+  {
+    parent_element = (apx_data_element_t *)self;
+    apx_error_t const derive_rc = apx_data_element_derive_data_element(self, &derived_element, &parent_element);
+    if (derive_rc != APX_NO_ERROR)
+    {
+      return derive_rc;
+    }
+    if (derived_element == NULL)
+    {
+      return APX_NULL_PTR_ERROR;
+    }
+  }
+  else if ((self->type_code == APX_TYPE_CODE_REF_ID) || (self->type_code == APX_TYPE_CODE_REF_NAME))
+  {
+    return APX_UNSUPPORTED_ERROR;
+  }
+
+  apx_data_element_t *clone = NULL;
+  if (derived_element->type_code == APX_TYPE_CODE_RECORD)
+  {
+    clone = apx_data_element_new(APX_TYPE_CODE_RECORD);
+    if (clone == NULL)
+    {
+      return APX_MEM_ERROR;
+    }
+    clone->array_len = derived_element->array_len;
+    clone->element_id = derived_element->element_id;
+    clone->is_dynamic_array = derived_element->is_dynamic_array;
+    if (derived_element->name != NULL)
+    {
+      clone->name = STRDUP(derived_element->name);
+      if (clone->name == NULL)
+      {
+        apx_data_element_delete(clone);
+        return APX_MEM_ERROR;
+      }
+    }
+    int32_t const num_elements = apx_data_element_get_num_child_elements(derived_element);
+    for (int32_t i = 0; i < num_elements; i++)
+    {
+      apx_data_element_t const *child_element = apx_data_element_get_child_at(derived_element, i);
+      apx_data_element_t *child_clone = NULL;
+      apx_error_t const child_rc = clone_flattened_recursive(child_element, &child_clone, depth + 1u);
+      if (child_rc != APX_NO_ERROR)
+      {
+        apx_data_element_delete(clone);
+        return child_rc;
+      }
+      adt_ary_push(clone->elements, child_clone);
+    }
+  }
+  else
+  {
+    clone = apx_data_element_clone(derived_element);
+    if (clone == NULL)
+    {
+      return APX_MEM_ERROR;
+    }
+  }
+
+  if (self->type_code == APX_TYPE_CODE_REF_PTR)
+  {
+    if (self->name != NULL)
+    {
+      if (clone->name != NULL)
+      {
+        free(clone->name);
+        clone->name = NULL;
+      }
+      clone->name = STRDUP(self->name);
+      if (clone->name == NULL)
+      {
+        apx_data_element_delete(clone);
+        return APX_MEM_ERROR;
+      }
+    }
+    apx_data_element_t const *array_src = NULL;
+    if ((parent_element != NULL) && apx_data_element_is_array(parent_element))
+    {
+      array_src = parent_element;
+    }
+    else if (apx_data_element_is_array(self))
+    {
+      array_src = self;
+    }
+    if (array_src != NULL)
+    {
+      if (apx_data_element_is_array(clone))
+      {
+        apx_data_element_delete(clone);
+        return APX_PARSE_ERROR; // Illegal in APX to create an array-reference to array-element.
+      }
+      apx_data_element_set_array_length(clone, apx_data_element_get_array_length(array_src));
+      if (apx_data_element_is_dynamic_array(array_src))
+      {
+        apx_data_element_set_dynamic_array(clone);
+      }
+    }
+  }
+
+  *out = clone;
+  return APX_NO_ERROR;
+}
 
 static apx_error_t derive_hash_init_value(apx_data_element_t *self, dtl_av_t *parsed_av, dtl_hv_t **derived_hv)
 {

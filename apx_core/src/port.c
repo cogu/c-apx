@@ -28,8 +28,6 @@
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTION PROTOTYPES
 //////////////////////////////////////////////////////////////////////////////
-static apx_error_t derive_data_element(
-  apx_port_t *self, apx_data_element_t **data_element, apx_data_element_t **parent);
 
 
 //////////////////////////////////////////////////////////////////////////////
@@ -228,45 +226,18 @@ uint32_t apx_port_get_queue_length(apx_port_t *self)
 
 apx_error_t apx_port_flatten_data_element(apx_port_t *self)
 {
-  apx_error_t result;
-  apx_data_element_t *parent_element = NULL;
   apx_data_element_t *cloned_element = NULL;
   apx_data_element_t *data_element = apx_port_get_data_element(self);
   if (data_element == NULL)
   {
     return APX_NULL_PTR_ERROR;
   }
-  result = derive_data_element(self, &data_element, &parent_element);
+  apx_error_t const result = apx_data_element_clone_flattened(data_element, &cloned_element);
   if (result != APX_NO_ERROR)
   {
     return result;
   }
-
-  cloned_element = apx_data_element_clone(data_element);
-  if (cloned_element == NULL)
-  {
-    return APX_MEM_ERROR;
-  }
-
-  if (parent_element != NULL)
-  {
-    bool const parent_is_array = apx_data_element_is_array(parent_element);
-    if (parent_is_array && apx_data_element_is_array(cloned_element))
-    {
-      return APX_PARSE_ERROR; // Illegal in APX to create an array-reference to array-element.
-    }
-    else if (parent_is_array)
-    {
-         // Handle array-reference to data element
-      apx_data_element_set_array_length(cloned_element, apx_data_element_get_array_length(parent_element));
-      if (apx_data_element_is_dynamic_array(parent_element))
-      {
-        apx_data_element_set_dynamic_array(cloned_element);
-      }
-    }
-  }
   apx_data_signature_set_effective_element(&self->data_signature, cloned_element);
-
   return APX_NO_ERROR;
 }
 
@@ -303,39 +274,4 @@ apx_port_id_t apx_port_get_id(apx_port_t *self)
     return self->port_id;
   }
   return APX_INVALID_PORT_ID;
-}
-
-//////////////////////////////////////////////////////////////////////////////
-// PRIVATE FUNCTIONS
-//////////////////////////////////////////////////////////////////////////////
-static apx_error_t derive_data_element(apx_port_t *self, apx_data_element_t **data_element, apx_data_element_t **parent)
-{
-  apx_error_t retval = APX_NO_ERROR;
-  assert((self != NULL) && (data_element != NULL));
-  *data_element = apx_port_get_data_element(self);
-  if (*data_element == NULL)
-  {
-    return APX_NULL_PTR_ERROR;
-  }
-  if (apx_data_element_get_type_code(*data_element) == APX_TYPE_CODE_REF_PTR)
-  {
-    apx_data_type_t *data_type = apx_data_element_get_type_ref_ptr(*data_element);
-    if (parent != NULL)
-    {
-      *parent = *data_element;
-    }
-    if (data_type != NULL)
-    {
-      retval = apx_data_type_derive_data_element(data_type, data_element, parent);
-      if (*data_element == NULL)
-      {
-        return APX_NULL_PTR_ERROR;
-      }
-    }
-    else
-    {
-      retval = APX_NULL_PTR_ERROR;
-    }
-  }
-  return retval;
 }

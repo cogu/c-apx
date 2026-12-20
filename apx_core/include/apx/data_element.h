@@ -68,6 +68,7 @@ void apx_data_element_vdelete(void *arg);
 apx_error_t apx_data_element_create(apx_data_element_t *self, apx_type_code_t base_type);
 void apx_data_element_destroy(apx_data_element_t *self);
 apx_data_element_t *apx_data_element_clone(apx_data_element_t *self);
+apx_error_t apx_data_element_clone_flattened(apx_data_element_t const *self, apx_data_element_t **out);
 apx_error_t apx_data_element_set_name_bstr(apx_data_element_t *self, const uint8_t *begin, const uint8_t *end);
 apx_error_t apx_data_element_set_name_cstr(apx_data_element_t *self, const char *name);
 const char *apx_data_element_get_name(apx_data_element_t const *self);

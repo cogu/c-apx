@@ -1263,6 +1263,10 @@ static apx_error_t update_data_element_list_on_port(
     return APX_NULL_PTR_ERROR;
   }
   adt_str_t *signature = apx_data_element_to_string(data_element, false);
+  if (signature == NULL)
+  {
+    return APX_NULL_PTR_ERROR;
+  }
   apx_data_element_t *existing_item = (apx_data_element_t *)adt_hash_value(map, adt_str_cstr(signature));
   if (existing_item == NULL)
   {
