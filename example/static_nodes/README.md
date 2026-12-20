@@ -1,0 +1,115 @@
+# Static APX Node Examples (`example/static_nodes`)
+
+Hand-written C99 static APX node implementations built on the `c-apx` hosted static-node runtime (`apx/static_node.h`).
+
+Unlike dynamic APX clients (which parse `.apx` text, compile bytecode, and execute the APX VM at runtime), static nodes embed pre-computed port layouts, initial values, and typed C99 `ApxNode_Write_*` / `ApxNode_Read_*` / callback routines directly in compiled C code. They return `apx_error_t` directly, perform symmetric value/length/UTF-8 validation at the endpoints, and have no dependency on the APX parser, compiler, VM, DTL, or AUTOSAR headers.
+
+These nodes also serve as the golden reference for future `py-apx` C99 static code generation.
+
+## Overview of Included Nodes
+
+| Node | Binary | Definition Format | Signing | Ports | Key Features Demonstrated |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **SimpleClient** | `static-simple-client` | Uncompressed `.rodata` text | Unsigned | 1 provide, 1 require | Minimal static counterpart to `example/simple_client`; on-change provide write; `.cin`/`.cout` connection-count awareness (ignores unprovided init bounce-back). |
+| **RefProvider** | `static-ref-provider` | **Pre-compressed** zlib/DEFLATE bytes in `.rodata` (1303 -> 581 bytes; no raw `.apx` text in ROM) | **Pre-signed** (SHA-256 + ECDSA P-256) | 19 provide, 1 require | Full APX IDL v1.3 type coverage; write-side range, length, and RFC-3629 UTF-8 validation; deterministic `padded_next` record layout; `.cout` subscription detection; optional `ConsumerAck` handshake. |
+| **RefConsumer** | `static-ref-consumer` | **Uncompressed** `.rodata` text | **Pre-signed** (SHA-256 + ECDSA P-256) | 1 provide, 19 require | Mirror of `RefProvider`; O(log N) ROM partition offset dispatch mixing **17 callback ports** with **2 `NULL`/polled ports** (`OdometerKm`, `CanFrameIdBytes`); symmetric read/callback validation (`RefConsumer_OnReadError_Cbk`). |
+
+## Directory Structure
+
+```text
+example/static_nodes/
+├── simple_client/
+│   ├── SimpleClient.apx          # Minimal 2-port APX IDL v1.3 definition
+│   ├── include/                  # Generated-style public API, types, and callback headers
+│   └── src/
+│       ├── ApxNode_SimpleClient.c
+│       └── main.c                # Standalone client executable (static-simple-client)
+├── reference_nodes/
+│   ├── RefProvider.apx           # 20-port provider APX IDL v1.3 definition
+│   ├── RefConsumer.apx           # 20-port mirror consumer APX IDL v1.3 definition
+│   ├── include/                  # Shared RefNodes_Types.h plus per-node API & callback headers
+│   └── src/
+│       ├── ApxNode_RefProvider.c # Pre-compressed + pre-signed provider static node
+│       ├── ApxNode_RefConsumer.c # Uncompressed + pre-signed consumer static node
+│       ├── provider_main.c       # Standalone provider executable (static-ref-provider)
+│       └── consumer_main.c       # Standalone consumer executable (static-ref-consumer)
+└── test/
+    └── testsuite_reference_static_nodes.c  # C unit tests (registered in apx_unit)
+```
+
+## Reference Node Details (`RefProvider` & `RefConsumer`)
+
+Together, `RefProvider` and `RefConsumer` form a bidirectional pair that exercises the full v0.5.0 static node feature set:
+
+- **APX IDL v1.3 Type Matrix (19 data ports + `ConsumerAck`)**:
+  - Bounded signed and unsigned scalars: `c` (`int8_t`), `C` with value table (`uint8_t`), `s` (`int16_t`), `S` (`uint16_t`), `l` (`int32_t`), `L` (`uint32_t`), `q` (`int64_t`), `Q` (`uint64_t`).
+  - Booleans and raw bytes: `b` (`bool`), `B` (`uint8_t`), fixed byte array `B[4]`, dynamic byte array `B[8*]`.
+  - Strings: fixed ASCII `a[8]`, fixed UTF-8 `A[12]`, dynamic ASCII `a[10*]`, dynamic UTF-8 `A[16*]`.
+  - Numeric arrays: fixed `S(0,5000)[4]`, dynamic `s(-500,500)[6*]`.
+  - Record with dynamic string field: `DiagEvent_t` (`{"Code"S(0,9999)"Label"A[8*]"Severity"C(0,3)"Active"b}`) using deterministic `padded_next` field offsets.
+- **Definition Storage & Signatures**:
+  - `RefProvider` stores only the zlib-compressed definition bytes (`m_compressed_definition`) alongside its precomputed SHA-256 digest and ECDSA P-256 signature (signed with `tests/certs/client_key.pem` via `apx-sign`), demonstrating how ROM-constrained targets avoid embedding uncompressed IDL text.
+  - `RefConsumer` embeds the plain uncompressed definition string (`m_definition_text`) alongside its precomputed SHA-256 digest and ECDSA P-256 signature, demonstrating uncompressed signed registration.
+- **Mixed Callback & Polled Dispatch (`RefConsumer`)**:
+  - `RefConsumer` supplies a contiguous ROM offset table (`m_require_port_offsets`) and a per-port dispatch table (`m_require_port_dispatch`) with 17 typed callbacks and 2 `NULL` entries (`OdometerKm` and `CanFrameIdBytes`).
+  - `consumer_main.c` receives the 17 callback ports reactively, reads the 2 polled ports via `ApxNode_Read_RefConsumer_OdometerKm()` and `ApxNode_Read_RefConsumer_CanFrameIdBytes()`, and writes `ConsumerAck` back to `RefProvider`.
+- **Symmetric Endpoint Validation**:
+  - Both write functions (`RefProvider`) and unpack/read/callback paths (`RefConsumer`) enforce scalar limits (`APX_VALUE_RANGE_ERROR`), dynamic/string lengths (`APX_VALUE_LENGTH_ERROR`), and RFC-3629 UTF-8 validity (`APX_VALUE_CONVERSION_ERROR`).
+  - If invalid wire bytes arrive on a require port, `RefConsumer` invokes `RefConsumer_OnReadError_Cbk(port_id, error_code)` instead of delivering corrupt data to the port callback.
+
+## Building
+
+All three example executables are built automatically with `Debug` and `Release` builds (and are excluded from `cmake --install`):
+
+```bash
+cmake --preset clang-debug && cmake --build --preset clang-debug
+```
+
+Binaries are created at:
+
+- `build/clang-debug/example/static_nodes/simple_client/static-simple-client`
+- `build/clang-debug/example/static_nodes/reference_nodes/static-ref-provider`
+- `build/clang-debug/example/static_nodes/reference_nodes/static-ref-consumer`
+
+## Running
+
+### Minimal Client (`static-simple-client`)
+
+1. Start `apx-server`:
+
+   ```bash
+   ./build/clang-debug/app/apx_server/apx-server example/config/server.json
+   ```
+
+2. Start `static-simple-client` (defaults to `/tmp/apx.socket` on Linux or `127.0.0.1:5000` on Windows):
+
+   ```bash
+   ./build/clang-debug/example/static_nodes/simple_client/static-simple-client
+   ```
+
+3. Connect a sender (e.g., `example/nodes/unsigned_sender.apx`) and send `VehicleSpeed` updates with `apx-control` just like `example/simple_client`.
+
+### Reference Provider & Consumer (`static-ref-provider` + `static-ref-consumer`)
+
+1. Start `apx-server` (use a server config with `tests/certs/ca_cert.pem` if testing strict signature verification, or the default `example/config/server.json`):
+
+   ```bash
+   ./build/clang-debug/app/apx_server/apx-server example/config/server.json
+   ```
+
+2. Start the consumer in one terminal:
+
+   ```bash
+   ./build/clang-debug/example/static_nodes/reference_nodes/static-ref-consumer -c /tmp/apx.socket
+   ```
+
+3. Start the provider in another terminal (`--wait-ack` publishes the full 19-port test vector once the consumer subscribes and exits after receiving `ConsumerAck`):
+
+   ```bash
+   ./build/clang-debug/example/static_nodes/reference_nodes/static-ref-provider -c /tmp/apx.socket --wait-ack
+   ```
+
+## Automated Tests
+
+- **C Unit Tests (`apx_unit`)**: `example/static_nodes/test/testsuite_reference_static_nodes.c` tests symmetric validation error codes, partition dispatch with mixed callback/polled ports, and byte-for-byte wire parity between static C99 serialization and the dynamic APX VM.
+- **End-to-End Integration Tests (`pytest`)**: `tests/test_static_nodes.py` exercises `static-simple-client`, `static-ref-provider`, and `static-ref-consumer` against `apx-server` (including strict ECDSA signature verification, compressed definition upload, Level 2 binary cache reuse, and bidirectional static <-> dynamic interop with `apx-node`).
