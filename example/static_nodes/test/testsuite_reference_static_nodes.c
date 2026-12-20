@@ -76,6 +76,7 @@ typedef struct ref_nodes_spy_tag
   uint32_t wheels_calls;
   uint32_t history_calls;
   uint32_t diag_calls;
+  uint32_t vehicle_pos_calls;
   uint32_t consumer_read_errors;
   apx_port_id_t last_error_port_id;
   apx_error_t last_error_code;
@@ -93,6 +94,7 @@ typedef struct ref_nodes_spy_tag
   WheelSpeedElem_t wheels_val[WHEEL_SPEEDS_LEN];
   SampleHistory_t history_val;
   DiagEvent_t diag_val;
+  VehiclePosition_t vehicle_pos_val;
 
   // 1-byte aligned fields
   AmbientTemp_t ambient_val;
@@ -264,6 +266,12 @@ void RefConsumer_DiagEvent_Cbk(DiagEvent_t const *val)
 {
   m_spy.diag_calls += 1u;
   m_spy.diag_val = *val;
+}
+
+void RefConsumer_VehiclePosition_Cbk(VehiclePosition_t const *val)
+{
+  m_spy.vehicle_pos_calls += 1u;
+  m_spy.vehicle_pos_val = *val;
 }
 
 void RefConsumer_RequirePortConnectionCount_Cbk(apx_port_id_t port_id, apx_port_count_t count)
@@ -450,6 +458,7 @@ static void test_ref_provider_symmetric_write_validation(CuTest *tc)
   CuAssertIntEquals(tc, APX_INVALID_ARGUMENT_ERROR, ApxNode_Write_RefProvider_WheelSpeeds(NULL));
   CuAssertIntEquals(tc, APX_INVALID_ARGUMENT_ERROR, ApxNode_Write_RefProvider_SampleHistory(NULL));
   CuAssertIntEquals(tc, APX_INVALID_ARGUMENT_ERROR, ApxNode_Write_RefProvider_DiagEvent(NULL));
+  CuAssertIntEquals(tc, APX_INVALID_ARGUMENT_ERROR, ApxNode_Write_RefProvider_VehiclePosition(NULL));
 
   // String & dynamic-array length + UTF-8 checks
   PayloadBlob_t bad_blob;
@@ -497,6 +506,20 @@ static void test_ref_provider_symmetric_write_validation(CuTest *tc)
   memcpy(&diag.Label[0], "\xED\xA0\x80", 4u); // UTF-16 surrogate (invalid UTF-8)
   CuAssertIntEquals(tc, APX_VALUE_CONVERSION_ERROR, ApxNode_Write_RefProvider_DiagEvent(&diag));
 
+  // Nested record field bounds (inner Coord2D_t and outer VehiclePosition_t)
+  VehiclePosition_t pos;
+  memset(&pos, 0, sizeof(pos));
+  pos.Coord.X = -1001;
+  CuAssertIntEquals(tc, APX_VALUE_RANGE_ERROR, ApxNode_Write_RefProvider_VehiclePosition(&pos));
+  pos.Coord.X = 1000;
+  pos.Coord.Y = 1001;
+  CuAssertIntEquals(tc, APX_VALUE_RANGE_ERROR, ApxNode_Write_RefProvider_VehiclePosition(&pos));
+  pos.Coord.Y = -1000;
+  pos.Heading = 3600u;
+  CuAssertIntEquals(tc, APX_VALUE_RANGE_ERROR, ApxNode_Write_RefProvider_VehiclePosition(&pos));
+  pos.Heading = 3599u;
+  CuAssertIntEquals(tc, APX_NO_ERROR, ApxNode_Write_RefProvider_VehiclePosition(&pos));
+
   ApxNode_Detach_RefProvider();
   apx_client_delete(client);
 }
@@ -517,7 +540,7 @@ static void test_ref_consumer_symmetric_read_and_callback_validation(CuTest *tc)
 
   uint32_t const in_addr = APX_PORT_DATA_ADDRESS_START;
   CuAssertIntEquals(
-    tc, APX_NO_ERROR, apx_client_test_connection_publish_remote_file(conn, in_addr, "RefConsumer.in", 127u));
+    tc, APX_NO_ERROR, apx_client_test_connection_publish_remote_file(conn, in_addr, "RefConsumer.in", 133u));
   apx_client_test_connection_run(conn);
 
   // 1. Out-of-range AmbientTemp (126 at offset 0) -> triggers OnReadError_Cbk, suppresses AmbientTemp_Cbk
@@ -568,6 +591,32 @@ static void test_ref_consumer_symmetric_read_and_callback_validation(CuTest *tc)
   CuAssertUIntEquals(tc, APX_REFCONSUMER_REQUIRE_PORT_DIAGEVENT, m_spy.last_error_port_id);
   CuAssertIntEquals(tc, APX_VALUE_RANGE_ERROR, m_spy.last_error_code);
 
+  // 5. Invalid nested VehiclePosition record (offset 127): inner Coord.X = 1001 > 1000
+  uint8_t bad_pos_wire[6] = {0u};
+  cutil_pack_i16_le(&bad_pos_wire[0], 1001);
+  cutil_pack_i16_le(&bad_pos_wire[2], 0);
+  cutil_pack_u16_le(&bad_pos_wire[4], 900u);
+  CuAssertIntEquals(
+    tc, APX_NO_ERROR, apx_client_test_connection_write_remote_data(conn, in_addr + 127u, bad_pos_wire, 6u));
+  CuAssertUIntEquals(tc, 0u, m_spy.vehicle_pos_calls);
+  CuAssertUIntEquals(tc, 5u, m_spy.consumer_read_errors);
+  CuAssertUIntEquals(tc, APX_REFCONSUMER_REQUIRE_PORT_VEHICLEPOSITION, m_spy.last_error_port_id);
+  CuAssertIntEquals(tc, APX_VALUE_RANGE_ERROR, m_spy.last_error_code);
+  VehiclePosition_t pos_out = {{12, 34}, 56u};
+  CuAssertIntEquals(tc, APX_VALUE_RANGE_ERROR, ApxNode_Read_RefConsumer_VehiclePosition(&pos_out));
+  CuAssertIntEquals(tc, 12, pos_out.Coord.X); // Output untouched on inner validation error
+
+  // 6. Invalid nested VehiclePosition record: valid inner Coord, invalid outer Heading = 3600 > 3599
+  cutil_pack_i16_le(&bad_pos_wire[0], -200);
+  cutil_pack_i16_le(&bad_pos_wire[2], 300);
+  cutil_pack_u16_le(&bad_pos_wire[4], 3600u);
+  CuAssertIntEquals(
+    tc, APX_NO_ERROR, apx_client_test_connection_write_remote_data(conn, in_addr + 127u, bad_pos_wire, 6u));
+  CuAssertUIntEquals(tc, 0u, m_spy.vehicle_pos_calls);
+  CuAssertUIntEquals(tc, 6u, m_spy.consumer_read_errors);
+  CuAssertIntEquals(tc, APX_VALUE_RANGE_ERROR, ApxNode_Read_RefConsumer_VehiclePosition(&pos_out));
+  CuAssertIntEquals(tc, 12, pos_out.Coord.X); // Output untouched even though inner Coord was valid
+
   ApxNode_Detach_RefConsumer();
   apx_client_delete(client);
 }
@@ -582,7 +631,7 @@ static void test_bidirectional_static_and_vm_wire_parity(CuTest *tc)
   char *provider_def_text = decompress_node_definition(NULL);
   CuAssertPtrNotNull(tc, provider_def_text);
 
-  // 1. Static RefProvider writes all 19 ports
+  // 1. Static RefProvider writes all 20 ports
   apx_client_t *static_prov_client = apx_client_new();
   CuAssertIntEquals(tc, APX_NO_ERROR, ApxNode_Attach_RefProvider(static_prov_client));
   apx_node_instance_t *static_prov_node = ApxNode_GetNodeInstance_RefProvider();
@@ -598,6 +647,7 @@ static void test_bidirectional_static_and_vm_wire_parity(CuTest *tc)
   memcpy(&diag.Label[0], "OK-\xC3\xA5", 6u); // UTF-8 "OK-å" (5 bytes < 8)
   diag.Severity = 3u;
   diag.Active = true;
+  VehiclePosition_t position = {{-420, 315}, 2745u};
 
   CuAssertIntEquals(tc, APX_NO_ERROR, ApxNode_Write_RefProvider_AmbientTemp(-25));
   CuAssertIntEquals(tc, APX_NO_ERROR, ApxNode_Write_RefProvider_GearMode(GEARMODE_REVERSE));
@@ -618,11 +668,12 @@ static void test_bidirectional_static_and_vm_wire_parity(CuTest *tc)
   CuAssertIntEquals(tc, APX_NO_ERROR, ApxNode_Write_RefProvider_WheelSpeeds(wheels));
   CuAssertIntEquals(tc, APX_NO_ERROR, ApxNode_Write_RefProvider_SampleHistory(&hist));
   CuAssertIntEquals(tc, APX_NO_ERROR, ApxNode_Write_RefProvider_DiagEvent(&diag));
+  CuAssertIntEquals(tc, APX_NO_ERROR, ApxNode_Write_RefProvider_VehiclePosition(&position));
 
-  uint8_t *wire_127 = apx_node_data_take_provide_port_data_snapshot(apx_node_instance_get_node_data(static_prov_node));
-  CuAssertPtrNotNull(tc, wire_127);
+  uint8_t *wire_133 = apx_node_data_take_provide_port_data_snapshot(apx_node_instance_get_node_data(static_prov_node));
+  CuAssertPtrNotNull(tc, wire_133);
 
-  // 2. Deliver the 127-byte snapshot in ONE batched write to static RefConsumer
+  // 2. Deliver the 133-byte snapshot in ONE batched write to static RefConsumer
   apx_client_t *static_cons_client = apx_client_new();
   CuAssertIntEquals(tc, APX_NO_ERROR, ApxNode_Attach_RefConsumer(static_cons_client));
   apx_node_instance_t *static_cons_node = ApxNode_GetNodeInstance_RefConsumer();
@@ -632,12 +683,12 @@ static void test_bidirectional_static_and_vm_wire_parity(CuTest *tc)
   apx_client_test_connection_run(static_cons_conn);
   uint32_t const in_addr = APX_PORT_DATA_ADDRESS_START;
   CuAssertIntEquals(tc, APX_NO_ERROR,
-    apx_client_test_connection_publish_remote_file(static_cons_conn, in_addr, "RefConsumer.in", 127u));
+    apx_client_test_connection_publish_remote_file(static_cons_conn, in_addr, "RefConsumer.in", 133u));
   apx_client_test_connection_run(static_cons_conn);
   CuAssertIntEquals(
-    tc, APX_NO_ERROR, apx_client_test_connection_write_remote_data(static_cons_conn, in_addr, wire_127, 127u));
+    tc, APX_NO_ERROR, apx_client_test_connection_write_remote_data(static_cons_conn, in_addr, wire_133, 133u));
 
-  // Verify all 17 callbacks fired (skipping NULL ports 5 and 10 cleanly) + 0 read errors
+  // Verify all 18 callbacks fired (skipping NULL ports 5 and 10 cleanly) + 0 read errors
   CuAssertUIntEquals(tc, 0u, m_spy.consumer_read_errors);
   CuAssertUIntEquals(tc, 1u, m_spy.ambient_calls);
   CuAssertIntEquals(tc, -25, m_spy.ambient_val);
@@ -665,6 +716,10 @@ static void test_bidirectional_static_and_vm_wire_parity(CuTest *tc)
   CuAssertStrEquals(tc, "OK-\xC3\xA5", m_spy.diag_val.Label);
   CuAssertUIntEquals(tc, 3u, m_spy.diag_val.Severity);
   CuAssertTrue(tc, m_spy.diag_val.Active);
+  CuAssertUIntEquals(tc, 1u, m_spy.vehicle_pos_calls);
+  CuAssertIntEquals(tc, -420, m_spy.vehicle_pos_val.Coord.X);
+  CuAssertIntEquals(tc, 315, m_spy.vehicle_pos_val.Coord.Y);
+  CuAssertUIntEquals(tc, 2745u, m_spy.vehicle_pos_val.Heading);
 
   // Verify the 2 polled ports (OdometerKm & CanFrameIdBytes)
   OdometerKm_t polled_odo = 0u;
@@ -674,7 +729,7 @@ static void test_bidirectional_static_and_vm_wire_parity(CuTest *tc)
   CuAssertIntEquals(tc, APX_NO_ERROR, ApxNode_Read_RefConsumer_CanFrameIdBytes(polled_can));
   CuAssertTrue(tc, memcmp(polled_can, can_id, 4u) == 0);
 
-  // 3. Deliver the EXACT same 127-byte snapshot to a DYNAMIC RefConsumer built via apx_vm_t!
+  // 3. Deliver the EXACT same 133-byte snapshot to a DYNAMIC RefConsumer built via apx_vm_t!
   char const *cons_def_text = (char const *)apx_node_instance_get_definition_data(static_cons_node);
   apx_client_t *dyn_cons_client = apx_client_new();
   CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_build_node(dyn_cons_client, cons_def_text));
@@ -683,10 +738,10 @@ static void test_bidirectional_static_and_vm_wire_parity(CuTest *tc)
   apx_client_test_connection_greeting_header_accepted_notification(dyn_cons_conn);
   apx_client_test_connection_run(dyn_cons_conn);
   CuAssertIntEquals(
-    tc, APX_NO_ERROR, apx_client_test_connection_publish_remote_file(dyn_cons_conn, in_addr, "RefConsumer.in", 127u));
+    tc, APX_NO_ERROR, apx_client_test_connection_publish_remote_file(dyn_cons_conn, in_addr, "RefConsumer.in", 133u));
   apx_client_test_connection_run(dyn_cons_conn);
   CuAssertIntEquals(
-    tc, APX_NO_ERROR, apx_client_test_connection_write_remote_data(dyn_cons_conn, in_addr, wire_127, 127u));
+    tc, APX_NO_ERROR, apx_client_test_connection_write_remote_data(dyn_cons_conn, in_addr, wire_133, 133u));
 
   // Unpack complex types via APX VM and verify exact agreement with static serializer!
   bool ok = false;
@@ -723,8 +778,20 @@ static void test_bidirectional_static_and_vm_wire_parity(CuTest *tc)
   CuAssertTrue(tc, dtl_sv_to_bool((dtl_sv_t *)dtl_hv_get_cstr(diag_hv, "Active"), &ok));
   dtl_dv_dec_ref(dv);
 
-  // 4. Reverse direction: pack DiagEvent (with short 2-char Label "Hi") via dynamic APX VM and unpack in static
-// RefConsumer!
+  // Nested record VehiclePosition (Coord2D_t inside VehiclePosition_t) unpacked by VM!
+  CuAssertIntEquals(tc, APX_NO_ERROR,
+    apx_client_read_port_data(
+      dyn_cons_client, apx_client_get_port_instance_by_name(dyn_cons_client, "RefConsumer", "VehiclePosition"), &dv));
+  CuAssertIntEquals(tc, DTL_DV_HASH, dtl_dv_type(dv));
+  dtl_hv_t *pos_hv = (dtl_hv_t *)dv;
+  dtl_hv_t *coord_hv = (dtl_hv_t *)dtl_hv_get_cstr(pos_hv, "Coord");
+  CuAssertPtrNotNull(tc, coord_hv);
+  CuAssertIntEquals(tc, -420, dtl_sv_to_i32((dtl_sv_t *)dtl_hv_get_cstr(coord_hv, "X"), &ok));
+  CuAssertIntEquals(tc, 315, dtl_sv_to_i32((dtl_sv_t *)dtl_hv_get_cstr(coord_hv, "Y"), &ok));
+  CuAssertUIntEquals(tc, 2745u, dtl_sv_to_u32((dtl_sv_t *)dtl_hv_get_cstr(pos_hv, "Heading"), &ok));
+  dtl_dv_dec_ref(dv);
+
+  // 4. Reverse direction: pack DiagEvent + nested VehiclePosition via dynamic APX VM and unpack in static RefConsumer!
   apx_client_t *dyn_prov_client = apx_client_new();
   CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_build_node(dyn_prov_client, provider_def_text));
   dtl_hv_t *vm_diag = dtl_hv_new();
@@ -737,19 +804,34 @@ static void test_bidirectional_static_and_vm_wire_parity(CuTest *tc)
       apx_client_get_port_instance_by_name(dyn_prov_client, "RefProvider", "DiagEvent"), (dtl_dv_t *)vm_diag));
   dtl_hv_delete(vm_diag);
 
-  uint8_t *vm_wire_127 = apx_node_data_take_provide_port_data_snapshot(
-    apx_node_instance_get_node_data(apx_client_get_last_attached_node(dyn_prov_client)));
-  CuAssertPtrNotNull(tc, vm_wire_127);
+  dtl_hv_t *vm_coord = dtl_hv_new();
+  dtl_hv_set_cstr(vm_coord, "X", (dtl_dv_t *)dtl_sv_make_i32(125), false);
+  dtl_hv_set_cstr(vm_coord, "Y", (dtl_dv_t *)dtl_sv_make_i32(-640), false);
+  dtl_hv_t *vm_pos = dtl_hv_new();
+  dtl_hv_set_cstr(vm_pos, "Coord", (dtl_dv_t *)vm_coord, false);
+  dtl_hv_set_cstr(vm_pos, "Heading", (dtl_dv_t *)dtl_sv_make_u32(1800u), false);
   CuAssertIntEquals(tc, APX_NO_ERROR,
-    apx_client_test_connection_write_remote_data(static_cons_conn, in_addr + 114u, vm_wire_127 + 114u, 13u));
+    apx_client_write_port_data(dyn_prov_client,
+      apx_client_get_port_instance_by_name(dyn_prov_client, "RefProvider", "VehiclePosition"), (dtl_dv_t *)vm_pos));
+  dtl_hv_delete(vm_pos);
+
+  uint8_t *vm_wire_133 = apx_node_data_take_provide_port_data_snapshot(
+    apx_node_instance_get_node_data(apx_client_get_last_attached_node(dyn_prov_client)));
+  CuAssertPtrNotNull(tc, vm_wire_133);
+  CuAssertIntEquals(tc, APX_NO_ERROR,
+    apx_client_test_connection_write_remote_data(static_cons_conn, in_addr + 114u, vm_wire_133 + 114u, 19u));
   CuAssertUIntEquals(tc, 2u, m_spy.diag_calls);
   CuAssertUIntEquals(tc, 777u, m_spy.diag_val.Code);
   CuAssertStrEquals(tc, "Hi", m_spy.diag_val.Label);
   CuAssertUIntEquals(tc, 1u, m_spy.diag_val.Severity);
   CuAssertFalse(tc, m_spy.diag_val.Active);
+  CuAssertUIntEquals(tc, 2u, m_spy.vehicle_pos_calls);
+  CuAssertIntEquals(tc, 125, m_spy.vehicle_pos_val.Coord.X);
+  CuAssertIntEquals(tc, -640, m_spy.vehicle_pos_val.Coord.Y);
+  CuAssertUIntEquals(tc, 1800u, m_spy.vehicle_pos_val.Heading);
 
-  free(vm_wire_127);
-  free(wire_127);
+  free(vm_wire_133);
+  free(wire_133);
   free(provider_def_text);
   apx_client_delete(dyn_prov_client);
   apx_client_delete(dyn_cons_client);

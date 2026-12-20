@@ -19,6 +19,8 @@ T"StatusText_t"A[16*]
 T"WheelSpeeds_t"S(0,5000)[4]
 T"SampleHistory_t"s(-500,500)[6*]
 T"DiagEvent_t"{"Code"S(0,9999)"Label"A[8*]"Severity"C(0,3)"Active"b}
+T"Coord2D_t"{"X"s(-1000,1000)"Y"s(-1000,1000)}
+T"VehiclePosition_t"{"Coord"T["Coord2D_t"]"Heading"S(0,3599)}
 P"AmbientTemp"T["AmbientTemp_t"]:=20
 P"GearMode"T["GearMode_t"]:=0
 P"SteeringAngle"T["SteeringAngle_t"]:=0
@@ -38,4 +40,5 @@ P"StatusText"T["StatusText_t"]:=""
 P"WheelSpeeds"T["WheelSpeeds_t"]:={0,0,0,0}
 P"SampleHistory"T["SampleHistory_t"]:={}
 P"DiagEvent"T["DiagEvent_t"]:={0,"",0,0}
+P"VehiclePosition"T["VehiclePosition_t"]:={{0,0},0}
 R"ConsumerAck"L:=0

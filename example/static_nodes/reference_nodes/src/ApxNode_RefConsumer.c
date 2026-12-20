@@ -5,7 +5,7 @@
  * Golden reference for py-apx static C99 node generation:
  *   - Uncompressed .rodata definition + precomputed SHA-256 + ECDSA P-256 signature
  *   - O(log N) ROM partition offset table + function-pointer dispatch table
- *     (mixing 17 callback ports with 2 NULL/polled ports in the middle)
+ *     (mixing 18 callback ports with 2 NULL/polled ports in the middle)
  *   - Symmetric Read & callback validation across scalars, strings, arrays,
  *     and records (invoking RefConsumer_OnReadError_Cbk on invalid wire bytes)
  *
@@ -30,10 +30,10 @@
 // PRIVATE CONSTANTS AND DATA TYPES
 //////////////////////////////////////////////////////////////////////////////
 #define APX_OUT_PORT_DATA_LEN 4u
-#define APX_IN_PORT_DATA_LEN 127u
+#define APX_IN_PORT_DATA_LEN 133u
 
 #define APX_NUM_PROVIDE_PORTS 1u
-#define APX_NUM_REQUIRE_PORTS 19u
+#define APX_NUM_REQUIRE_PORTS 20u
 
 #define APX_TX_OFFSET_CONSUMERACK 0u
 #define APX_TX_LEN_CONSUMERACK 4u
@@ -95,6 +95,12 @@
 #define APX_RX_OFFSET_DIAGEVENT 114u
 #define APX_RX_LEN_DIAGEVENT 13u
 
+#define APX_RX_OFFSET_VEHICLEPOSITION 127u
+#define APX_RX_LEN_VEHICLEPOSITION 6u
+
+#define APX_WIRE_SIZE_COORD2D_T 4u
+#define APX_WIRE_SIZE_VEHICLEPOSITION_T 6u
+
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTION PROTOTYPES
 //////////////////////////////////////////////////////////////////////////////
@@ -117,6 +123,9 @@ static apx_error_t unpack_StatusText(uint8_t const *buf, apx_size_t size, char *
 static apx_error_t unpack_WheelSpeeds(uint8_t const *buf, apx_size_t size, WheelSpeedElem_t *val);
 static apx_error_t unpack_SampleHistory(uint8_t const *buf, apx_size_t size, SampleHistory_t *val);
 static apx_error_t unpack_DiagEvent(uint8_t const *buf, apx_size_t size, DiagEvent_t *val);
+static apx_error_t unpack_Coord2D_t(uint8_t const *buf, apx_size_t size, Coord2D_t *val);
+static apx_error_t unpack_VehiclePosition_t(uint8_t const *buf, apx_size_t size, VehiclePosition_t *val);
+static apx_error_t unpack_VehiclePosition(uint8_t const *buf, apx_size_t size, VehiclePosition_t *val);
 
 static void on_require_port_AmbientTemp_written(void *arg, uint8_t const *data, apx_size_t size);
 static void on_require_port_GearMode_written(void *arg, uint8_t const *data, apx_size_t size);
@@ -135,6 +144,7 @@ static void on_require_port_StatusText_written(void *arg, uint8_t const *data, a
 static void on_require_port_WheelSpeeds_written(void *arg, uint8_t const *data, apx_size_t size);
 static void on_require_port_SampleHistory_written(void *arg, uint8_t const *data, apx_size_t size);
 static void on_require_port_DiagEvent_written(void *arg, uint8_t const *data, apx_size_t size);
+static void on_require_port_VehiclePosition_written(void *arg, uint8_t const *data, apx_size_t size);
 
 static void on_provide_port_count_written(void *arg, apx_port_id_t first_port_id, apx_size_t num_ports);
 static void on_require_port_count_written(void *arg, apx_port_id_t first_port_id, apx_size_t num_ports);
@@ -164,6 +174,8 @@ static char const m_definition_text[] =
   "T\"WheelSpeeds_t\"S(0,5000)[4]\n"
   "T\"SampleHistory_t\"s(-500,500)[6*]\n"
   "T\"DiagEvent_t\"{\"Code\"S(0,9999)\"Label\"A[8*]\"Severity\"C(0,3)\"Active\"b}\n"
+  "T\"Coord2D_t\"{\"X\"s(-1000,1000)\"Y\"s(-1000,1000)}\n"
+  "T\"VehiclePosition_t\"{\"Coord\"T[\"Coord2D_t\"]\"Heading\"S(0,3599)}\n"
   "P\"ConsumerAck\"L:=0\n"
   "R\"AmbientTemp\"T[\"AmbientTemp_t\"]:=20\n"
   "R\"GearMode\"T[\"GearMode_t\"]:=0\n"
@@ -183,7 +195,8 @@ static char const m_definition_text[] =
   "R\"StatusText\"T[\"StatusText_t\"]:=\"\"\n"
   "R\"WheelSpeeds\"T[\"WheelSpeeds_t\"]:={0,0,0,0}\n"
   "R\"SampleHistory\"T[\"SampleHistory_t\"]:={}\n"
-  "R\"DiagEvent\"T[\"DiagEvent_t\"]:={0,\"\",0,0}\n";
+  "R\"DiagEvent\"T[\"DiagEvent_t\"]:={0,\"\",0,0}\n"
+  "R\"VehiclePosition\"T[\"VehiclePosition_t\"]:={{0,0},0}\n";
 
 static uint8_t const m_provide_init_data[APX_OUT_PORT_DATA_LEN] = {
   0x00u, 0x00u, 0x00u, 0x00u, // ConsumerAck := 0
@@ -212,9 +225,10 @@ static uint8_t const m_require_init_data[APX_IN_PORT_DATA_LEN] = {
   0x00u, // [101..113] SampleHistory := {}
   0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
   0x00u, // [114..126] DiagEvent := {0,"",0,0}
+  0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, // [127..132] VehiclePosition := {{0,0},0}
 };
 
-// Contiguous ROM partition boundaries (19 require ports + end sentinel = 20 entries)
+// Contiguous ROM partition boundaries (20 require ports + end sentinel = 21 entries)
 static uint16_t const m_require_port_offsets[APX_NUM_REQUIRE_PORTS + 1u] = {
   APX_RX_OFFSET_AMBIENTTEMP, // 0
   APX_RX_OFFSET_GEARMODE, // 1
@@ -235,7 +249,8 @@ static uint16_t const m_require_port_offsets[APX_NUM_REQUIRE_PORTS + 1u] = {
   APX_RX_OFFSET_WHEELSPEEDS, // 93
   APX_RX_OFFSET_SAMPLEHISTORY, // 101
   APX_RX_OFFSET_DIAGEVENT, // 114
-  APX_IN_PORT_DATA_LEN, // 127
+  APX_RX_OFFSET_VEHICLEPOSITION, // 127
+  APX_IN_PORT_DATA_LEN, // 133
 };
 
 // Per-port dispatch table (ports 5 and 10 are NULL / polled)
@@ -259,6 +274,7 @@ static apx_static_require_port_dispatch_func_t *const m_require_port_dispatch[AP
   on_require_port_WheelSpeeds_written, // 16
   on_require_port_SampleHistory_written, // 17
   on_require_port_DiagEvent_written, // 18
+  on_require_port_VehiclePosition_written, // 19
 };
 
 static apx_static_node_desc_t const m_node_desc = {
@@ -271,13 +287,13 @@ static apx_static_node_desc_t const m_node_desc = {
   0u,
   0u,
   true,
-  {0xA9u, 0x2Eu, 0xDAu, 0xFEu, 0xFDu, 0x82u, 0xD7u, 0x08u, 0x9Du, 0xC6u, 0x48u, 0x10u, 0x22u, 0x38u, 0x8Fu, 0xCBu,
-    0x5Bu, 0x37u, 0xEFu, 0x3Du, 0x4Fu, 0x08u, 0xDDu, 0xD6u, 0x15u, 0x85u, 0x0Au, 0x20u, 0x55u, 0x36u, 0xB5u, 0xB2u},
+  {0x94u, 0x24u, 0x18u, 0x72u, 0xBEu, 0xFEu, 0xAFu, 0x7Eu, 0x69u, 0x54u, 0x28u, 0xD0u, 0x3Au, 0x40u, 0x11u, 0xF8u,
+    0x91u, 0x69u, 0x22u, 0xBEu, 0xC3u, 0x92u, 0x76u, 0x8Bu, 0xE2u, 0xACu, 0x86u, 0x99u, 0x5Fu, 0x1Fu, 0x8Fu, 0xE9u},
   RMF_SIGNATURE_TYPE_ECDSA_P256,
-  {0x49u, 0xE8u, 0x60u, 0x0Du, 0x73u, 0xD1u, 0x83u, 0x81u, 0xEEu, 0x17u, 0xA3u, 0xBAu, 0x6Au, 0x6Au, 0x06u, 0x17u,
-    0x00u, 0x04u, 0x78u, 0x21u, 0x13u, 0x0Au, 0xB1u, 0x4Au, 0x19u, 0x20u, 0x6Fu, 0x2Eu, 0x5Bu, 0x8Du, 0x2Eu, 0x0Du,
-    0xDFu, 0xA1u, 0x49u, 0xE5u, 0xFBu, 0x20u, 0xE5u, 0xDBu, 0x9Fu, 0xB9u, 0x2Eu, 0x18u, 0xE0u, 0x73u, 0x2Fu, 0xC9u,
-    0x77u, 0x88u, 0xABu, 0xBAu, 0x4Cu, 0xA7u, 0xB5u, 0xD2u, 0x1Du, 0x7Bu, 0xE6u, 0x77u, 0xEEu, 0x23u, 0x1Au, 0xEAu},
+  {0x35u, 0x7Bu, 0x15u, 0xCEu, 0x7Fu, 0x83u, 0x2Fu, 0x52u, 0xC5u, 0xF1u, 0x76u, 0xE7u, 0xE8u, 0xDBu, 0x2Eu, 0xF6u,
+    0x3Du, 0x28u, 0x0Fu, 0x47u, 0x49u, 0x2Eu, 0x2Fu, 0x8Cu, 0xD6u, 0xADu, 0x26u, 0xC9u, 0xF0u, 0x2Eu, 0x1Au, 0x7Bu,
+    0x0Cu, 0xAFu, 0xF0u, 0xD7u, 0xEFu, 0xBDu, 0xE7u, 0x8Fu, 0x47u, 0x65u, 0x43u, 0xB4u, 0xA0u, 0xE4u, 0xC0u, 0x6Bu,
+    0xDDu, 0xE8u, 0xA8u, 0x13u, 0x52u, 0xEBu, 0xAFu, 0x97u, 0x32u, 0x01u, 0xE8u, 0xF2u, 0x83u, 0x51u, 0x99u, 0x39u},
   APX_NUM_PROVIDE_PORTS,
   &m_provide_init_data[0],
   APX_OUT_PORT_DATA_LEN,
@@ -415,6 +431,8 @@ DEFINE_STATIC_READ_PORT(
 DEFINE_STATIC_READ_PORT(
   SampleHistory, SampleHistory_t, APX_RX_OFFSET_SAMPLEHISTORY, APX_RX_LEN_SAMPLEHISTORY, unpack_SampleHistory)
 DEFINE_STATIC_READ_PORT(DiagEvent, DiagEvent_t, APX_RX_OFFSET_DIAGEVENT, APX_RX_LEN_DIAGEVENT, unpack_DiagEvent)
+DEFINE_STATIC_READ_PORT(
+  VehiclePosition, VehiclePosition_t, APX_RX_OFFSET_VEHICLEPOSITION, APX_RX_LEN_VEHICLEPOSITION, unpack_VehiclePosition)
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTIONS
@@ -744,6 +762,55 @@ static apx_error_t unpack_DiagEvent(uint8_t const *buf, apx_size_t size, DiagEve
   return APX_NO_ERROR;
 }
 
+static apx_error_t unpack_Coord2D_t(uint8_t const *buf, apx_size_t size, Coord2D_t *val)
+{
+  if ((buf == NULL) || (val == NULL) || (size < APX_WIRE_SIZE_COORD2D_T))
+  {
+    return APX_INVALID_ARGUMENT_ERROR;
+  }
+  int16_t const x = cutil_unpack_i16_le(&buf[0]);
+  if ((x < COORD2D_X_LOWER_LIMIT) || (x > COORD2D_X_UPPER_LIMIT))
+  {
+    return APX_VALUE_RANGE_ERROR;
+  }
+  int16_t const y = cutil_unpack_i16_le(&buf[2]);
+  if ((y < COORD2D_Y_LOWER_LIMIT) || (y > COORD2D_Y_UPPER_LIMIT))
+  {
+    return APX_VALUE_RANGE_ERROR;
+  }
+  val->X = x;
+  val->Y = y;
+  return APX_NO_ERROR;
+}
+
+static apx_error_t unpack_VehiclePosition_t(uint8_t const *buf, apx_size_t size, VehiclePosition_t *val)
+{
+  if ((buf == NULL) || (val == NULL) || (size < APX_WIRE_SIZE_VEHICLEPOSITION_T))
+  {
+    return APX_INVALID_ARGUMENT_ERROR;
+  }
+  VehiclePosition_t tmp;
+  memset(&tmp, 0, sizeof(tmp));
+  apx_error_t const rc = unpack_Coord2D_t(&buf[0], APX_WIRE_SIZE_COORD2D_T, &tmp.Coord);
+  if (rc != APX_NO_ERROR)
+  {
+    return rc;
+  }
+  uint16_t const heading = cutil_unpack_u16_le(&buf[4]);
+  if (heading > VEHICLE_POSITION_HEADING_UPPER_LIMIT)
+  {
+    return APX_VALUE_RANGE_ERROR;
+  }
+  tmp.Heading = heading;
+  *val = tmp;
+  return APX_NO_ERROR;
+}
+
+static apx_error_t unpack_VehiclePosition(uint8_t const *buf, apx_size_t size, VehiclePosition_t *val)
+{
+  return unpack_VehiclePosition_t(buf, size, val);
+}
+
 #define DEFINE_SCALAR_DISPATCH(PortName, TypeName, PortIdMacro)                                                        \
   static void on_require_port_##PortName##_written(void *arg, uint8_t const *data, apx_size_t size)                    \
   {                                                                                                                    \
@@ -887,6 +954,21 @@ static void on_require_port_DiagEvent_written(void *arg, uint8_t const *data, ap
   else
   {
     RefConsumer_OnReadError_Cbk(APX_REFCONSUMER_REQUIRE_PORT_DIAGEVENT, rc);
+  }
+}
+
+static void on_require_port_VehiclePosition_written(void *arg, uint8_t const *data, apx_size_t size)
+{
+  (void)arg;
+  VehiclePosition_t val;
+  apx_error_t const rc = unpack_VehiclePosition(data, size, &val);
+  if (rc == APX_NO_ERROR)
+  {
+    RefConsumer_VehiclePosition_Cbk(&val);
+  }
+  else
+  {
+    RefConsumer_OnReadError_Cbk(APX_REFCONSUMER_REQUIRE_PORT_VEHICLEPOSITION, rc);
   }
 }
 

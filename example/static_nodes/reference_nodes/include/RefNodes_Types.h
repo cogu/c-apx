@@ -10,6 +10,7 @@
  *              dynamic Latin-1 a[10*], dynamic UTF-8 A[16*]
  *   - Arrays: fixed S(0,5000)[4], dynamic s(-500,500)[6*]
  *   - Records: {"Code"S(0,9999)"Label"A[8*]"Severity"C(0,3)"Active"b}
+ *   - Nested records: T"Coord2D_t" inside T"VehiclePosition_t"
  *
  * Copyright (c) 2026 Conny Gustafsson
  * SPDX-License-Identifier: MIT
@@ -35,7 +36,7 @@ extern "C"
 
 // T"AmbientTemp_t"c(-40,125)
 typedef int8_t AmbientTemp_t;
-#define AmbientTemp_t_LOWER_LIMIT ((AmbientTemp_t)-40)
+#define AmbientTemp_t_LOWER_LIMIT ((AmbientTemp_t) - 40)
 #define AmbientTemp_t_UPPER_LIMIT ((AmbientTemp_t)125)
 
 // T"GearMode_t"C(0,3):VT("Park","Reverse","Neutral","Drive")
@@ -49,7 +50,7 @@ typedef uint8_t GearMode_t;
 
 // T"SteeringAngle_t"s(-1000,1000)
 typedef int16_t SteeringAngle_t;
-#define SteeringAngle_t_LOWER_LIMIT ((SteeringAngle_t)-1000)
+#define SteeringAngle_t_LOWER_LIMIT ((SteeringAngle_t) - 1000)
 #define SteeringAngle_t_UPPER_LIMIT ((SteeringAngle_t)1000)
 
 // T"EngineRpm_t"S(0,20000)
@@ -59,7 +60,7 @@ typedef uint16_t EngineRpm_t;
 
 // T"TorqueNm_t"l(-100000,100000)
 typedef int32_t TorqueNm_t;
-#define TorqueNm_t_LOWER_LIMIT ((TorqueNm_t)-100000)
+#define TorqueNm_t_LOWER_LIMIT ((TorqueNm_t) - 100000)
 #define TorqueNm_t_UPPER_LIMIT ((TorqueNm_t)100000)
 
 // T"OdometerKm_t"L(0,1000000)
@@ -69,7 +70,7 @@ typedef uint32_t OdometerKm_t;
 
 // T"EnergyDelta_t"q(-5000000000,5000000000)
 typedef int64_t EnergyDelta_t;
-#define EnergyDelta_t_LOWER_LIMIT ((EnergyDelta_t)-5000000000LL)
+#define EnergyDelta_t_LOWER_LIMIT ((EnergyDelta_t) - 5000000000LL)
 #define EnergyDelta_t_UPPER_LIMIT ((EnergyDelta_t)5000000000LL)
 
 // T"TimestampNs_t"Q
@@ -117,7 +118,7 @@ typedef uint16_t WheelSpeedElem_t;
 // T"SampleHistory_t"s(-500,500)[6*]
 #define SAMPLE_HISTORY_MAX_LEN 6u
 typedef int16_t SampleHistoryElem_t;
-#define SampleHistoryElem_t_LOWER_LIMIT ((SampleHistoryElem_t)-500)
+#define SampleHistoryElem_t_LOWER_LIMIT ((SampleHistoryElem_t) - 500)
 #define SampleHistoryElem_t_UPPER_LIMIT ((SampleHistoryElem_t)500)
 typedef struct SampleHistory_tag
 {
@@ -138,6 +139,26 @@ typedef struct DiagEvent_tag
   uint8_t Severity;
   bool Active;
 } DiagEvent_t;
+
+// T"Coord2D_t"{"X"s(-1000,1000)"Y"s(-1000,1000)}
+#define COORD2D_X_LOWER_LIMIT ((int16_t) - 1000)
+#define COORD2D_X_UPPER_LIMIT ((int16_t)1000)
+#define COORD2D_Y_LOWER_LIMIT ((int16_t) - 1000)
+#define COORD2D_Y_UPPER_LIMIT ((int16_t)1000)
+typedef struct Coord2D_tag
+{
+  int16_t X;
+  int16_t Y;
+} Coord2D_t;
+
+// T"VehiclePosition_t"{"Coord"T["Coord2D_t"]"Heading"S(0,3599)}
+#define VEHICLE_POSITION_HEADING_LOWER_LIMIT ((uint16_t)0u)
+#define VEHICLE_POSITION_HEADING_UPPER_LIMIT ((uint16_t)3599u)
+typedef struct VehiclePosition_tag
+{
+  Coord2D_t Coord;
+  uint16_t Heading;
+} VehiclePosition_t;
 
 // ConsumerAck: L
 typedef uint32_t ConsumerAck_t;

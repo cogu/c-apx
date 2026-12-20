@@ -3,7 +3,7 @@
  * \brief     Reference static APX consumer client (RefConsumer)
  *
  * Connects the pre-signed static RefConsumer node to apx-server, receives
- * 17 ports via partition-dispatched typed callbacks, polls the 2 non-callback
+ * 18 ports via partition-dispatched typed callbacks, polls the 2 non-callback
  * ports (OdometerKm and CanFrameIdBytes), logs structured values, and sends
  * ConsumerAck back to the provider.
  *
@@ -324,10 +324,18 @@ void RefConsumer_DiagEvent_Cbk(DiagEvent_t const *val)
 
   MUTEX_LOCK(m_ctx.lock);
   m_ctx.diag_events_received += 1u;
-  uint32_t const ack = 19u * m_ctx.diag_events_received;
+  uint32_t const ack = 20u * m_ctx.diag_events_received;
   MUTEX_UNLOCK(m_ctx.lock);
 
   (void)ApxNode_Write_RefConsumer_ConsumerAck(ack);
+}
+
+void RefConsumer_VehiclePosition_Cbk(VehiclePosition_t const *val)
+{
+  if (ApxNode_GetRequirePortConnectionCount_RefConsumer(APX_REFCONSUMER_REQUIRE_PORT_VEHICLEPOSITION) == 0u)
+    return;
+  printf("[RefConsumer] VehiclePosition = {Coord={X=%d, Y=%d}, Heading=%u}\n", (int)val->Coord.X, (int)val->Coord.Y,
+    (unsigned int)val->Heading);
 }
 
 void RefConsumer_RequirePortConnectionCount_Cbk(apx_port_id_t port_id, apx_port_count_t count)

@@ -268,17 +268,17 @@ def test_static_to_static_signed_compressed_and_level2_cache(
         )
 
         provider1 = _spawn_process([static_ref_provider_bin, "-c", unix_sock, "--wait-ack"], dummy_def)
-        assert provider1.wait_for_output("[RefProvider] Published 19 signals", timeout=5.0), (
+        assert provider1.wait_for_output("[RefProvider] Published 20 signals", timeout=5.0), (
             provider1.output + "\n" + provider1.stderr
         )
-        assert provider1.wait_for_output("[RefProvider] ConsumerAck = 19", timeout=5.0), (
+        assert provider1.wait_for_output("[RefProvider] ConsumerAck = 20", timeout=5.0), (
             provider1.output + "\n" + provider1.stderr
         )
         provider1.process.wait(timeout=3.0)
         assert provider1.process.returncode == 0, provider1.stderr
         provider1 = None
 
-        # Verify all 17 callback ports + 2 polled ports on RefConsumer
+        # Verify all 18 callback ports + 2 polled ports on RefConsumer
         expected_lines = [
             "[RefConsumer] AmbientTemp = -15",
             "[RefConsumer] GearMode = 3",
@@ -299,6 +299,7 @@ def test_static_to_static_signed_compressed_and_level2_cache(
             "[RefConsumer] WheelSpeeds = [1200, 1205, 1198, 1202]",
             "[RefConsumer] SampleHistory(len=3) = -250 0 475",
             "[RefConsumer] DiagEvent = {Code=4201, Label=OK-å, Severity=2, Active=true}",
+            "[RefConsumer] VehiclePosition = {Coord={X=-420, Y=315}, Heading=2745}",
         ]
         for expected in expected_lines:
             assert consumer.wait_for_output(expected, timeout=3.0), (
@@ -312,8 +313,8 @@ def test_static_to_static_signed_compressed_and_level2_cache(
         assert len(apxc_cached) == 2, apxc_cached
 
         # 3. Warm Level 2 (.apxc) cache hit with signature verification: reconnect RefProvider
-        provider2 = _spawn_process([static_ref_provider_bin, "-c", unix_sock, "--expect-ack", "38"], dummy_def)
-        assert provider2.wait_for_output("[RefProvider] ConsumerAck = 38", timeout=5.0), (
+        provider2 = _spawn_process([static_ref_provider_bin, "-c", unix_sock, "--expect-ack", "40"], dummy_def)
+        assert provider2.wait_for_output("[RefProvider] ConsumerAck = 40", timeout=5.0), (
             provider2.output + "\n" + provider2.stderr
         )
         provider2.process.wait(timeout=3.0)
@@ -363,6 +364,8 @@ def test_static_and_dynamic_bidirectional_complex_types(
         'T"WheelSpeeds_t"S(0,5000)[4]\n'
         'T"SampleHistory_t"s(-500,500)[6*]\n'
         'T"DiagEvent_t"{"Code"S(0,9999)"Label"A[8*]"Severity"C(0,3)"Active"b}\n'
+        'T"Coord2D_t"{"X"s(-1000,1000)"Y"s(-1000,1000)}\n'
+        'T"VehiclePosition_t"{"Coord"T["Coord2D_t"]"Heading"S(0,3599)}\n'
     )
 
     dyn_observer_def = tmp_path / "DynObserver.apx"
@@ -383,7 +386,8 @@ def test_static_and_dynamic_bidirectional_complex_types(
         'R"StatusText"T["StatusText_t"]:=""\n'
         'R"WheelSpeeds"T["WheelSpeeds_t"]:={0,0,0,0}\n'
         'R"SampleHistory"T["SampleHistory_t"]:={}\n'
-        'R"DiagEvent"T["DiagEvent_t"]:={0,"",0,0}\n',
+        'R"DiagEvent"T["DiagEvent_t"]:={0,"",0,0}\n'
+        'R"VehiclePosition"T["VehiclePosition_t"]:={{0,0},0}\n',
         encoding="utf-8",
     )
 
@@ -397,6 +401,7 @@ def test_static_and_dynamic_bidirectional_complex_types(
         'P"StatusText"T["StatusText_t"]:=""\n'
         'P"SampleHistory"T["SampleHistory_t"]:={}\n'
         'P"DiagEvent"T["DiagEvent_t"]:={0,"",0,0}\n'
+        'P"VehiclePosition"T["VehiclePosition_t"]:={{0,0},0}\n'
         'R"ConsumerAck"L:=0\n',
         encoding="utf-8",
     )
@@ -422,13 +427,14 @@ def test_static_and_dynamic_bidirectional_complex_types(
             '"SampleHistory": [-250, 0, 475]',
             '"Code": 4201',
             '"Label": "OK-å"',
+            '"Heading": 2745',
         ):
             assert dyn_obs.wait_for_output(expected, timeout=4.0), (
                 f"Dynamic observer missed {expected}:\n{dyn_obs.output}"
             )
 
-        apx_control.set_signal("ConsumerAck", 19, connect_path=obs_bind)
-        assert provider.wait_for_output("[RefProvider] ConsumerAck = 19", timeout=3.0), provider.output
+        apx_control.set_signal("ConsumerAck", 20, connect_path=obs_bind)
+        assert provider.wait_for_output("[RefProvider] ConsumerAck = 20", timeout=3.0), provider.output
         provider.process.wait(timeout=3.0)
         assert provider.process.returncode == 0
     finally:
@@ -448,6 +454,7 @@ def test_static_and_dynamic_bidirectional_complex_types(
             "VinPrefix": "SE-Åre",
             "StatusText": "Göteborg!",
             "SampleHistory": [-100, 250],
+            "VehiclePosition": {"Coord": {"X": 125, "Y": -640}, "Heading": 1800},
             "DiagEvent": {"Code": 1234, "Label": "Hi", "Severity": 1, "Active": True},
         }
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
@@ -460,12 +467,13 @@ def test_static_and_dynamic_bidirectional_complex_types(
             "[RefConsumer] VinPrefix_len = 6, byte4 = 0x72",
             "[RefConsumer] StatusText = Göteborg!",
             "[RefConsumer] SampleHistory(len=2) = -100 250",
+            "[RefConsumer] VehiclePosition = {Coord={X=125, Y=-640}, Heading=1800}",
             "[RefConsumer] DiagEvent = {Code=1234, Label=Hi, Severity=1, Active=true}",
         ):
             assert static_cons.wait_for_output(expected, timeout=4.0), (
                 f"Static consumer missed {expected}:\n{static_cons.output}"
             )
-        assert dyn_snd.wait_for_output('"ConsumerAck": 19', timeout=3.0), dyn_snd.output
+        assert dyn_snd.wait_for_output('"ConsumerAck": 20', timeout=3.0), dyn_snd.output
     finally:
         static_cons.stop()
         dyn_snd.stop()

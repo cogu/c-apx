@@ -50,6 +50,7 @@ struct apx_node_instance_tag;
 #define APX_REFPROVIDER_PROVIDE_PORT_WHEELSPEEDS ((apx_port_id_t)16u)
 #define APX_REFPROVIDER_PROVIDE_PORT_SAMPLEHISTORY ((apx_port_id_t)17u)
 #define APX_REFPROVIDER_PROVIDE_PORT_DIAGEVENT ((apx_port_id_t)18u)
+#define APX_REFPROVIDER_PROVIDE_PORT_VEHICLEPOSITION ((apx_port_id_t)19u)
 
 #define APX_REFPROVIDER_REQUIRE_PORT_CONSUMERACK ((apx_port_id_t)0u)
 
@@ -90,6 +91,7 @@ apx_error_t ApxNode_Write_RefProvider_StatusText(char const *val);
 apx_error_t ApxNode_Write_RefProvider_WheelSpeeds(WheelSpeedElem_t const *val);
 apx_error_t ApxNode_Write_RefProvider_SampleHistory(SampleHistory_t const *val);
 apx_error_t ApxNode_Write_RefProvider_DiagEvent(DiagEvent_t const *val);
+apx_error_t ApxNode_Write_RefProvider_VehiclePosition(VehiclePosition_t const *val);
 
 // Typed require-port Read function
 apx_error_t ApxNode_Read_RefProvider_ConsumerAck(ConsumerAck_t *val);

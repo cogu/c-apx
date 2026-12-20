@@ -53,6 +53,7 @@ struct apx_node_instance_tag;
 #define APX_REFCONSUMER_REQUIRE_PORT_WHEELSPEEDS ((apx_port_id_t)16u)
 #define APX_REFCONSUMER_REQUIRE_PORT_SAMPLEHISTORY ((apx_port_id_t)17u)
 #define APX_REFCONSUMER_REQUIRE_PORT_DIAGEVENT ((apx_port_id_t)18u)
+#define APX_REFCONSUMER_REQUIRE_PORT_VEHICLEPOSITION ((apx_port_id_t)19u)
 
 //////////////////////////////////////////////////////////////////////////////
 // PUBLIC FUNCTION PROTOTYPES
@@ -96,6 +97,7 @@ apx_error_t ApxNode_Read_RefConsumer_StatusText(char *val);
 apx_error_t ApxNode_Read_RefConsumer_WheelSpeeds(WheelSpeedElem_t *val);
 apx_error_t ApxNode_Read_RefConsumer_SampleHistory(SampleHistory_t *val);
 apx_error_t ApxNode_Read_RefConsumer_DiagEvent(DiagEvent_t *val);
+apx_error_t ApxNode_Read_RefConsumer_VehiclePosition(VehiclePosition_t *val);
 
 #ifdef __cplusplus
 }

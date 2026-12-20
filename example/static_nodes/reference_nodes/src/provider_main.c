@@ -5,7 +5,7 @@
  * Connects the pre-compressed, pre-signed static RefProvider node to
  * apx-server, waits until at least one consumer subscribes to DiagEvent
  * (observed via .cout connection counts), publishes a test vector exercising
- * all 19 v0.5.0 APX IDL v1.3 ports, and optionally waits for ConsumerAck.
+ * all 20 v0.5.0 APX IDL v1.3 ports, and optionally waits for ConsumerAck.
  *
  * Copyright (c) 2026 Conny Gustafsson
  * SPDX-License-Identifier: MIT
@@ -74,7 +74,7 @@ int main(int argc, char **argv)
 {
   char const *connect_endpoint = DEFAULT_CONNECT_ENDPOINT;
   bool wait_ack = false;
-  uint32_t expected_ack = 19u;
+  uint32_t expected_ack = 20u;
 
   for (int i = 1; i < argc; ++i)
   {
@@ -188,7 +188,7 @@ int main(int argc, char **argv)
         break;
       }
       published = true;
-      printf("[RefProvider] Published 19 signals\n");
+      printf("[RefProvider] Published 20 signals\n");
     }
 
     if (wait_ack && published && has_ack && (last_ack >= expected_ack))
@@ -271,6 +271,12 @@ static apx_error_t publish_test_vector(void)
   diag.Severity = 2u;
   diag.Active = true;
 
+  VehiclePosition_t position;
+  memset(&position, 0, sizeof(position));
+  position.Coord.X = -420;
+  position.Coord.Y = 315;
+  position.Heading = 2745u;
+
   apx_error_t rc = ApxNode_Write_RefProvider_AmbientTemp(-15);
   if (rc == APX_NO_ERROR)
     rc = ApxNode_Write_RefProvider_GearMode(GEARMODE_DRIVE);
@@ -306,6 +312,8 @@ static apx_error_t publish_test_vector(void)
     rc = ApxNode_Write_RefProvider_WheelSpeeds(&wheels[0]);
   if (rc == APX_NO_ERROR)
     rc = ApxNode_Write_RefProvider_SampleHistory(&history);
+  if (rc == APX_NO_ERROR)
+    rc = ApxNode_Write_RefProvider_VehiclePosition(&position);
   // Write DiagEvent last so consumers know all preceding ports have been updated
   if (rc == APX_NO_ERROR)
     rc = ApxNode_Write_RefProvider_DiagEvent(&diag);
