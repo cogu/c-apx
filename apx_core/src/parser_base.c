@@ -13,6 +13,7 @@
 //////////////////////////////////////////////////////////////////////////////
 #include "apx/parser_base.h"
 #include "adt_str.h"
+#include "adt_utf8.h"
 #include "bstr.h"
 #include <stddef.h>
 
@@ -189,55 +190,14 @@ uint8_t const *apx_parser_base_find_invalid_utf8(uint8_t const *begin, uint8_t c
   {
     return begin;
   }
-  uint8_t const *p = begin;
-  while (p < end)
+  uint8_t const *const nul = bstr_find_byte(begin, end, 0x00u);
+  uint8_t const *const scan_end = (nul != NULL) ? nul : end;
+  uint8_t const *const bad_utf8 = adt_utf8_find_invalid(begin, scan_end);
+  if (bad_utf8 != NULL)
   {
-    uint8_t const lead = *p;
-    if (lead == 0x00u)
-    {
-      return p; // Embedded NUL is forbidden in APX definitions
-    }
-    if (lead < 0x80u)
-    {
-      p++;
-      continue;
-    }
-    size_t seq_len = 0u;
-    if ((lead >= 0xC2u) && (lead <= 0xDFu))
-    {
-      seq_len = 2u;
-    }
-    else if ((lead >= 0xE0u) && (lead <= 0xEFu))
-    {
-      seq_len = 3u;
-    }
-    else if ((lead >= 0xF0u) && (lead <= 0xF4u))
-    {
-      seq_len = 4u;
-    }
-    else
-    {
-      return p;
-    }
-    if ((size_t)(end - p) < seq_len)
-    {
-      return p;
-    }
-    for (size_t i = 1u; i < seq_len; i++)
-    {
-      if ((p[i] & 0xC0u) != 0x80u)
-      {
-        return p + i;
-      }
-    }
-    if (((lead == 0xE0u) && (p[1] < 0xA0u)) || ((lead == 0xEDu) && (p[1] > 0x9Fu)) ||
-      ((lead == 0xF0u) && (p[1] < 0x90u)) || ((lead == 0xF4u) && (p[1] > 0x8Fu)))
-    {
-      return p;
-    }
-    p += seq_len;
+    return bad_utf8;
   }
-  return NULL;
+  return (scan_end < end) ? scan_end : NULL;
 }
 
 bool apx_parser_base_is_valid_utf8(uint8_t const *begin, uint8_t const *end)

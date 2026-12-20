@@ -174,7 +174,7 @@ static apx_error_t unpack_VehicleSpeed(uint8_t const *buf, apx_size_t size, Vehi
   {
     return APX_INVALID_ARGUMENT_ERROR;
   }
-  *val = (VehicleSpeed_t)unpackLE(&buf[0], (uint8_t)APX_RX_LEN_VEHICLESPEED);
+  *val = cutil_unpack_u16_le(&buf[0]);
   return APX_NO_ERROR;
 }
 

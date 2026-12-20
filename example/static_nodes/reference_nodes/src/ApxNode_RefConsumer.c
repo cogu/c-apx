@@ -19,7 +19,9 @@
 //////////////////////////////////////////////////////////////////////////////
 #include "ApxNode_RefConsumer.h"
 #include "ApxNode_RefConsumer_Cbk.h"
+#include "adt_utf8.h"
 #include "apx/static_node.h"
+#include "bstr.h"
 #include "pack.h"
 #include <stddef.h>
 #include <string.h>
@@ -96,12 +98,6 @@
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTION PROTOTYPES
 //////////////////////////////////////////////////////////////////////////////
-static int8_t u8_to_i8(uint8_t u);
-static int16_t u16_to_i16(uint16_t u);
-static int32_t u32_to_i32(uint32_t u);
-static int64_t u64_to_i64(uint64_t u);
-static bool is_valid_utf8(uint8_t const *s, size_t len);
-
 static apx_error_t unpack_AmbientTemp(uint8_t const *buf, apx_size_t size, AmbientTemp_t *val);
 static apx_error_t unpack_GearMode(uint8_t const *buf, apx_size_t size, GearMode_t *val);
 static apx_error_t unpack_SteeringAngle(uint8_t const *buf, apx_size_t size, SteeringAngle_t *val);
@@ -275,107 +271,13 @@ static apx_static_node_desc_t const m_node_desc = {
   0u,
   0u,
   true,
-  {
-    0xA9u,
-    0x2Eu,
-    0xDAu,
-    0xFEu,
-    0xFDu,
-    0x82u,
-    0xD7u,
-    0x08u,
-    0x9Du,
-    0xC6u,
-    0x48u,
-    0x10u,
-    0x22u,
-    0x38u,
-    0x8Fu,
-    0xCBu,
-    0x5Bu,
-    0x37u,
-    0xEFu,
-    0x3Du,
-    0x4Fu,
-    0x08u,
-    0xDDu,
-    0xD6u,
-    0x15u,
-    0x85u,
-    0x0Au,
-    0x20u,
-    0x55u,
-    0x36u,
-    0xB5u,
-    0xB2u,
-  },
+  {0xA9u, 0x2Eu, 0xDAu, 0xFEu, 0xFDu, 0x82u, 0xD7u, 0x08u, 0x9Du, 0xC6u, 0x48u, 0x10u, 0x22u, 0x38u, 0x8Fu, 0xCBu,
+    0x5Bu, 0x37u, 0xEFu, 0x3Du, 0x4Fu, 0x08u, 0xDDu, 0xD6u, 0x15u, 0x85u, 0x0Au, 0x20u, 0x55u, 0x36u, 0xB5u, 0xB2u},
   RMF_SIGNATURE_TYPE_ECDSA_P256,
-  {
-    0x49u,
-    0xE8u,
-    0x60u,
-    0x0Du,
-    0x73u,
-    0xD1u,
-    0x83u,
-    0x81u,
-    0xEEu,
-    0x17u,
-    0xA3u,
-    0xBAu,
-    0x6Au,
-    0x6Au,
-    0x06u,
-    0x17u,
-    0x00u,
-    0x04u,
-    0x78u,
-    0x21u,
-    0x13u,
-    0x0Au,
-    0xB1u,
-    0x4Au,
-    0x19u,
-    0x20u,
-    0x6Fu,
-    0x2Eu,
-    0x5Bu,
-    0x8Du,
-    0x2Eu,
-    0x0Du,
-    0xDFu,
-    0xA1u,
-    0x49u,
-    0xE5u,
-    0xFBu,
-    0x20u,
-    0xE5u,
-    0xDBu,
-    0x9Fu,
-    0xB9u,
-    0x2Eu,
-    0x18u,
-    0xE0u,
-    0x73u,
-    0x2Fu,
-    0xC9u,
-    0x77u,
-    0x88u,
-    0xABu,
-    0xBAu,
-    0x4Cu,
-    0xA7u,
-    0xB5u,
-    0xD2u,
-    0x1Du,
-    0x7Bu,
-    0xE6u,
-    0x77u,
-    0xEEu,
-    0x23u,
-    0x1Au,
-    0xEAu,
-  },
+  {0x49u, 0xE8u, 0x60u, 0x0Du, 0x73u, 0xD1u, 0x83u, 0x81u, 0xEEu, 0x17u, 0xA3u, 0xBAu, 0x6Au, 0x6Au, 0x06u, 0x17u,
+    0x00u, 0x04u, 0x78u, 0x21u, 0x13u, 0x0Au, 0xB1u, 0x4Au, 0x19u, 0x20u, 0x6Fu, 0x2Eu, 0x5Bu, 0x8Du, 0x2Eu, 0x0Du,
+    0xDFu, 0xA1u, 0x49u, 0xE5u, 0xFBu, 0x20u, 0xE5u, 0xDBu, 0x9Fu, 0xB9u, 0x2Eu, 0x18u, 0xE0u, 0x73u, 0x2Fu, 0xC9u,
+    0x77u, 0x88u, 0xABu, 0xBAu, 0x4Cu, 0xA7u, 0xB5u, 0xD2u, 0x1Du, 0x7Bu, 0xE6u, 0x77u, 0xEEu, 0x23u, 0x1Au, 0xEAu},
   APX_NUM_PROVIDE_PORTS,
   &m_provide_init_data[0],
   APX_OUT_PORT_DATA_LEN,
@@ -460,7 +362,7 @@ apx_error_t ApxNode_Write_RefConsumer_ConsumerAck(ConsumerAck_t val)
     return APX_NULL_PTR_ERROR;
   }
   uint8_t buf[APX_TX_LEN_CONSUMERACK];
-  packLE(&buf[0], val, (uint8_t)sizeof(buf));
+  cutil_pack_u32_le(&buf[0], val);
   return apx_static_node_write_provide_data(m_node, APX_TX_OFFSET_CONSUMERACK, &buf[0], sizeof(buf));
 }
 
@@ -517,118 +419,13 @@ DEFINE_STATIC_READ_PORT(DiagEvent, DiagEvent_t, APX_RX_OFFSET_DIAGEVENT, APX_RX_
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTIONS
 //////////////////////////////////////////////////////////////////////////////
-static int8_t u8_to_i8(uint8_t u)
-{
-  int8_t val = 0;
-  memcpy(&val, &u, sizeof(val));
-  return val;
-}
-
-static int16_t u16_to_i16(uint16_t u)
-{
-  int16_t val = 0;
-  memcpy(&val, &u, sizeof(val));
-  return val;
-}
-
-static int32_t u32_to_i32(uint32_t u)
-{
-  int32_t val = 0;
-  memcpy(&val, &u, sizeof(val));
-  return val;
-}
-
-static int64_t u64_to_i64(uint64_t u)
-{
-  int64_t val = 0;
-  memcpy(&val, &u, sizeof(val));
-  return val;
-}
-
-static bool is_valid_utf8(uint8_t const *s, size_t len)
-{
-  size_t i = 0u;
-  while (i < len)
-  {
-    uint8_t const b0 = s[i];
-    if (b0 <= 0x7Fu)
-    {
-      i += 1u;
-    }
-    else if ((b0 >= 0xC2u) && (b0 <= 0xDFu))
-    {
-      if (((i + 1u) >= len) || ((s[i + 1u] & 0xC0u) != 0x80u))
-      {
-        return false;
-      }
-      i += 2u;
-    }
-    else if (b0 == 0xE0u)
-    {
-      if (((i + 2u) >= len) || (s[i + 1u] < 0xA0u) || (s[i + 1u] > 0xBFu) || ((s[i + 2u] & 0xC0u) != 0x80u))
-      {
-        return false;
-      }
-      i += 3u;
-    }
-    else if (((b0 >= 0xE1u) && (b0 <= 0xECu)) || ((b0 >= 0xEEu) && (b0 <= 0xEFu)))
-    {
-      if (((i + 2u) >= len) || ((s[i + 1u] & 0xC0u) != 0x80u) || ((s[i + 2u] & 0xC0u) != 0x80u))
-      {
-        return false;
-      }
-      i += 3u;
-    }
-    else if (b0 == 0xEDu)
-    {
-      if (((i + 2u) >= len) || (s[i + 1u] < 0x80u) || (s[i + 1u] > 0x9Fu) || ((s[i + 2u] & 0xC0u) != 0x80u))
-      {
-        return false;
-      }
-      i += 3u;
-    }
-    else if (b0 == 0xF0u)
-    {
-      if (((i + 3u) >= len) || (s[i + 1u] < 0x90u) || (s[i + 1u] > 0xBFu) || ((s[i + 2u] & 0xC0u) != 0x80u) ||
-        ((s[i + 3u] & 0xC0u) != 0x80u))
-      {
-        return false;
-      }
-      i += 4u;
-    }
-    else if ((b0 >= 0xF1u) && (b0 <= 0xF3u))
-    {
-      if (((i + 3u) >= len) || ((s[i + 1u] & 0xC0u) != 0x80u) || ((s[i + 2u] & 0xC0u) != 0x80u) ||
-        ((s[i + 3u] & 0xC0u) != 0x80u))
-      {
-        return false;
-      }
-      i += 4u;
-    }
-    else if (b0 == 0xF4u)
-    {
-      if (((i + 3u) >= len) || (s[i + 1u] < 0x80u) || (s[i + 1u] > 0x8Fu) || ((s[i + 2u] & 0xC0u) != 0x80u) ||
-        ((s[i + 3u] & 0xC0u) != 0x80u))
-      {
-        return false;
-      }
-      i += 4u;
-    }
-    else
-    {
-      return false;
-    }
-  }
-  return true;
-}
-
 static apx_error_t unpack_AmbientTemp(uint8_t const *buf, apx_size_t size, AmbientTemp_t *val)
 {
   if ((buf == NULL) || (val == NULL) || (size < APX_RX_LEN_AMBIENTTEMP))
   {
     return APX_INVALID_ARGUMENT_ERROR;
   }
-  AmbientTemp_t const parsed = u8_to_i8(buf[0]);
+  AmbientTemp_t const parsed = cutil_unpack_i8(&buf[0]);
   if ((parsed < AmbientTemp_t_LOWER_LIMIT) || (parsed > AmbientTemp_t_UPPER_LIMIT))
   {
     return APX_VALUE_RANGE_ERROR;
@@ -657,7 +454,7 @@ static apx_error_t unpack_SteeringAngle(uint8_t const *buf, apx_size_t size, Ste
   {
     return APX_INVALID_ARGUMENT_ERROR;
   }
-  SteeringAngle_t const parsed = u16_to_i16((uint16_t)unpackLE(&buf[0], 2u));
+  SteeringAngle_t const parsed = cutil_unpack_i16_le(&buf[0]);
   if ((parsed < SteeringAngle_t_LOWER_LIMIT) || (parsed > SteeringAngle_t_UPPER_LIMIT))
   {
     return APX_VALUE_RANGE_ERROR;
@@ -672,7 +469,7 @@ static apx_error_t unpack_EngineRpm(uint8_t const *buf, apx_size_t size, EngineR
   {
     return APX_INVALID_ARGUMENT_ERROR;
   }
-  EngineRpm_t const parsed = (EngineRpm_t)unpackLE(&buf[0], 2u);
+  EngineRpm_t const parsed = cutil_unpack_u16_le(&buf[0]);
   if (parsed > EngineRpm_t_UPPER_LIMIT)
   {
     return APX_VALUE_RANGE_ERROR;
@@ -687,7 +484,7 @@ static apx_error_t unpack_TorqueNm(uint8_t const *buf, apx_size_t size, TorqueNm
   {
     return APX_INVALID_ARGUMENT_ERROR;
   }
-  TorqueNm_t const parsed = u32_to_i32(unpackLE(&buf[0], 4u));
+  TorqueNm_t const parsed = cutil_unpack_i32_le(&buf[0]);
   if ((parsed < TorqueNm_t_LOWER_LIMIT) || (parsed > TorqueNm_t_UPPER_LIMIT))
   {
     return APX_VALUE_RANGE_ERROR;
@@ -702,7 +499,7 @@ static apx_error_t unpack_OdometerKm(uint8_t const *buf, apx_size_t size, Odomet
   {
     return APX_INVALID_ARGUMENT_ERROR;
   }
-  OdometerKm_t const parsed = unpackLE(&buf[0], 4u);
+  OdometerKm_t const parsed = cutil_unpack_u32_le(&buf[0]);
   if (parsed > OdometerKm_t_UPPER_LIMIT)
   {
     return APX_VALUE_RANGE_ERROR;
@@ -717,7 +514,7 @@ static apx_error_t unpack_EnergyDelta(uint8_t const *buf, apx_size_t size, Energ
   {
     return APX_INVALID_ARGUMENT_ERROR;
   }
-  EnergyDelta_t const parsed = u64_to_i64(unpackLE64(&buf[0], 8u));
+  EnergyDelta_t const parsed = cutil_unpack_i64_le(&buf[0]);
   if ((parsed < EnergyDelta_t_LOWER_LIMIT) || (parsed > EnergyDelta_t_UPPER_LIMIT))
   {
     return APX_VALUE_RANGE_ERROR;
@@ -732,7 +529,7 @@ static apx_error_t unpack_TimestampNs(uint8_t const *buf, apx_size_t size, Times
   {
     return APX_INVALID_ARGUMENT_ERROR;
   }
-  *val = unpackLE64(&buf[0], 8u);
+  *val = cutil_unpack_u64_le(&buf[0]);
   return APX_NO_ERROR;
 }
 
@@ -792,15 +589,7 @@ static apx_error_t unpack_VinPrefix(uint8_t const *buf, apx_size_t size, char *v
   {
     return APX_INVALID_ARGUMENT_ERROR;
   }
-  size_t len = VIN_PREFIX_LEN;
-  for (size_t i = 0u; i < VIN_PREFIX_LEN; ++i)
-  {
-    if (buf[i] == 0u)
-    {
-      len = i;
-      break;
-    }
-  }
+  size_t const len = bstr_strlen((char const *)&buf[0], VIN_PREFIX_LEN);
   if (len > 0u)
   {
     memcpy(val, &buf[0], len);
@@ -815,16 +604,8 @@ static apx_error_t unpack_StationName(uint8_t const *buf, apx_size_t size, char 
   {
     return APX_INVALID_ARGUMENT_ERROR;
   }
-  size_t len = STATION_NAME_LEN;
-  for (size_t i = 0u; i < STATION_NAME_LEN; ++i)
-  {
-    if (buf[i] == 0u)
-    {
-      len = i;
-      break;
-    }
-  }
-  if (!is_valid_utf8(&buf[0], len))
+  size_t const len = bstr_strlen((char const *)&buf[0], STATION_NAME_LEN);
+  if (!adt_utf8_is_valid(&buf[0], len))
   {
     return APX_VALUE_CONVERSION_ERROR;
   }
@@ -866,7 +647,7 @@ static apx_error_t unpack_StatusText(uint8_t const *buf, apx_size_t size, char *
   {
     return APX_VALUE_LENGTH_ERROR;
   }
-  if (!is_valid_utf8(&buf[1], len))
+  if (!adt_utf8_is_valid(&buf[1], len))
   {
     return APX_VALUE_CONVERSION_ERROR;
   }
@@ -887,7 +668,7 @@ static apx_error_t unpack_WheelSpeeds(uint8_t const *buf, apx_size_t size, Wheel
   WheelSpeedElem_t tmp[WHEEL_SPEEDS_LEN];
   for (size_t i = 0u; i < WHEEL_SPEEDS_LEN; ++i)
   {
-    tmp[i] = (WheelSpeedElem_t)unpackLE(&buf[i * 2u], 2u);
+    tmp[i] = cutil_unpack_u16_le(&buf[i * 2u]);
     if (tmp[i] > WheelSpeedElem_t_UPPER_LIMIT)
     {
       return APX_VALUE_RANGE_ERROR;
@@ -913,7 +694,7 @@ static apx_error_t unpack_SampleHistory(uint8_t const *buf, apx_size_t size, Sam
   tmp.length = len;
   for (uint8_t i = 0u; i < len; ++i)
   {
-    tmp.elements[i] = u16_to_i16((uint16_t)unpackLE(&buf[1u + ((size_t)i * 2u)], 2u));
+    tmp.elements[i] = cutil_unpack_i16_le(&buf[1u + ((size_t)i * 2u)]);
     if ((tmp.elements[i] < SampleHistoryElem_t_LOWER_LIMIT) || (tmp.elements[i] > SampleHistoryElem_t_UPPER_LIMIT))
     {
       return APX_VALUE_RANGE_ERROR;
@@ -929,7 +710,7 @@ static apx_error_t unpack_DiagEvent(uint8_t const *buf, apx_size_t size, DiagEve
   {
     return APX_INVALID_ARGUMENT_ERROR;
   }
-  uint16_t const code = (uint16_t)unpackLE(&buf[0], 2u);
+  uint16_t const code = cutil_unpack_u16_le(&buf[0]);
   if (code > DIAG_EVENT_CODE_UPPER_LIMIT)
   {
     return APX_VALUE_RANGE_ERROR;
@@ -939,7 +720,7 @@ static apx_error_t unpack_DiagEvent(uint8_t const *buf, apx_size_t size, DiagEve
   {
     return APX_VALUE_LENGTH_ERROR;
   }
-  if (!is_valid_utf8(&buf[3], label_len))
+  if (!adt_utf8_is_valid(&buf[3], label_len))
   {
     return APX_VALUE_CONVERSION_ERROR;
   }
