@@ -193,7 +193,6 @@ typedef struct rmf_publish_signed_compressed_file_cmd_tag
 #define RMF_GREETING_1_0_START "RMFP/1.0\n"
 #define RMF_GREETING_1_1_START "RMFP/1.1\n"
 #define RMF_MESSAGE_SIZE_HDR "Message-Size"
-#define RMF_CONNECTION_TYPE_MONITOR_HDR "Connection-Type"
 
 typedef uint8_t rmf_version_id_t;
 // RMF protocol version id to version numbers

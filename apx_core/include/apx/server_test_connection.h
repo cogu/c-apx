@@ -35,7 +35,6 @@ typedef struct apx_server_test_connection_tag
   apx_node_manager_t node_manager;
   bool compatibility_mode;
   rmf_version_id_t protocol_version_id;
-  apx_connection_type_t connection_type;
 } apx_server_test_connection_t;
 
 //////////////////////////////////////////////////////////////////////////////
@@ -79,8 +78,6 @@ void apx_server_test_connection_clear_log(apx_server_test_connection_t *self);
 
 // Test-case API
 void apx_server_test_connection_set_tester_protocol_version(apx_server_test_connection_t *self, rmf_version_id_t id);
-void apx_server_test_connection_set_tester_connection_type(
-  apx_server_test_connection_t *self, apx_connection_type_t connection_type);
 apx_file_manager_t *apx_server_test_connection_get_file_manager(apx_server_test_connection_t *self);
 apx_node_manager_t *apx_server_test_connection_get_node_manager(apx_server_test_connection_t *self);
 apx_error_t apx_server_test_connection_send_greeting_header(apx_server_test_connection_t *self);

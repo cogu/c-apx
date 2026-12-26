@@ -64,7 +64,6 @@ typedef struct apx_data_write_cmd_tag
 typedef uint8_t apx_connection_type_t;
 #define APX_CONNECTION_TYPE_DEFAULT 0
 #define APX_CONNECTION_TYPE_MONITOR 1
-#define APX_CONNECTION_TYPE_EVENT 2
 
 typedef uint8_t apx_file_type_t;
 #define APX_UNKNOWN_FILE_TYPE ((apx_file_type_t)0u)

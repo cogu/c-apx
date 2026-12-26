@@ -47,9 +47,7 @@ static void test_legacy_num_header_format_is_parsed_from_greeting_header(CuTest 
 static void test_legacy_greeting_rejects_message_size(CuTest *tc);
 static void test_greeting_rejects_invalid_message_format(CuTest *tc);
 static void test_greeting_rejects_16bit_message_format(CuTest *tc);
-static void test_default_connection_type_is_parsed_from_greeting_header(CuTest *tc);
-static void test_monitor_connection_type_is_parsed_from_greeting_header(CuTest *tc);
-static void test_event_connection_type_is_parsed_from_greeting_header(CuTest *tc);
+static void test_greeting_rejects_connection_type_header(CuTest *tc);
 static void test_accept_header_is_sent_when_new_greeting_format_is_seen(CuTest *tc);
 static void test_msg_size_hint_returned_for_partial_message(CuTest *tc);
 static void test_oversized_greeting_and_message_rejected(CuTest *tc);
@@ -90,9 +88,7 @@ CuSuite *testsuite_apx_server_connection(void)
   SUITE_ADD_TEST(suite, test_legacy_greeting_rejects_message_size);
   SUITE_ADD_TEST(suite, test_greeting_rejects_invalid_message_format);
   SUITE_ADD_TEST(suite, test_greeting_rejects_16bit_message_format);
-  SUITE_ADD_TEST(suite, test_default_connection_type_is_parsed_from_greeting_header);
-  SUITE_ADD_TEST(suite, test_monitor_connection_type_is_parsed_from_greeting_header);
-  SUITE_ADD_TEST(suite, test_event_connection_type_is_parsed_from_greeting_header);
+  SUITE_ADD_TEST(suite, test_greeting_rejects_connection_type_header);
   SUITE_ADD_TEST(suite, test_accept_header_is_sent_when_new_greeting_format_is_seen);
   SUITE_ADD_TEST(suite, test_msg_size_hint_returned_for_partial_message);
   SUITE_ADD_TEST(suite, test_oversized_greeting_and_message_rejected);
@@ -798,49 +794,24 @@ static void test_greeting_rejects_16bit_message_format(CuTest *tc)
   }
 }
 
-static void test_default_connection_type_is_parsed_from_greeting_header(CuTest *tc)
+static void test_greeting_rejects_connection_type_header(CuTest *tc)
 {
-  apx_server_test_connection_t *connection;
-  char const *greeting = "RMFP/1.1\n"
-                         "Connection-Type: Default\n"
-                         "\n";
-  connection = apx_server_test_connection_new();
-  CuAssertPtrNotNull(tc, connection);
-  CuAssertUIntEquals(tc, APX_NO_ERROR, apx_server_test_connection_send_custom_greeting_header(connection, greeting));
-  apx_server_test_connection_run(connection);
-  CuAssertUIntEquals(tc, APX_CONNECTION_TYPE_DEFAULT, apx_server_test_connection_get_connection_type(connection));
-
-  apx_server_test_connection_delete(connection);
-}
-
-static void test_monitor_connection_type_is_parsed_from_greeting_header(CuTest *tc)
-{
-  apx_server_test_connection_t *connection;
-  char const *greeting = "RMFP/1.1\n"
-                         "Connection-Type: Monitor\n"
-                         "\n";
-  connection = apx_server_test_connection_new();
-  CuAssertPtrNotNull(tc, connection);
-  CuAssertUIntEquals(tc, APX_NO_ERROR, apx_server_test_connection_send_custom_greeting_header(connection, greeting));
-  apx_server_test_connection_run(connection);
-  CuAssertUIntEquals(tc, APX_CONNECTION_TYPE_MONITOR, apx_server_test_connection_get_connection_type(connection));
-
-  apx_server_test_connection_delete(connection);
-}
-
-static void test_event_connection_type_is_parsed_from_greeting_header(CuTest *tc)
-{
-  apx_server_test_connection_t *connection;
-  char const *greeting = "RMFP/1.1\n"
-                         "Connection-Type: Event\n"
-                         "\n";
-  connection = apx_server_test_connection_new();
-  CuAssertPtrNotNull(tc, connection);
-  CuAssertUIntEquals(tc, APX_NO_ERROR, apx_server_test_connection_send_custom_greeting_header(connection, greeting));
-  apx_server_test_connection_run(connection);
-  CuAssertUIntEquals(tc, APX_CONNECTION_TYPE_EVENT, apx_server_test_connection_get_connection_type(connection));
-
-  apx_server_test_connection_delete(connection);
+  char const *greetings[] = {
+    "RMFP/1.1\nConnection-Type: Default\n\n",
+    "RMFP/1.1\nConnection-Type: Monitor\n\n",
+    "RMFP/1.1\nConnection-Type: Event\n\n",
+  };
+  for (size_t i = 0u; i < sizeof(greetings) / sizeof(greetings[0]); i++)
+  {
+    apx_server_test_connection_t *connection = apx_server_test_connection_new();
+    CuAssertPtrNotNull(tc, connection);
+    CuAssertUIntEquals(
+      tc, APX_INVALID_HEADER_ERROR, apx_server_test_connection_send_custom_greeting_header(connection, greetings[i]));
+    CuAssertUIntEquals(tc, APX_INVALID_HEADER_ERROR, apx_server_test_connection_get_last_error(connection));
+    CuAssertUIntEquals(tc, APX_CONNECTION_TYPE_DEFAULT, apx_server_test_connection_get_connection_type(connection));
+    CuAssertTrue(tc, apx_server_connection_get_connection_state(&connection->base) != APX_CONNECTION_STATE_ACCEPTED);
+    apx_server_test_connection_delete(connection);
+  }
 }
 
 static void test_accept_header_is_sent_when_new_greeting_format_is_seen(CuTest *tc)
@@ -872,7 +843,6 @@ static void test_accept_header_is_sent_when_new_greeting_format_is_seen(CuTest *
   connection = apx_server_test_connection_new();
   CuAssertPtrNotNull(tc, connection);
   apx_server_test_connection_set_tester_protocol_version(connection, RMF_PROTOCOL_VERSION_ID_1_1);
-  apx_server_test_connection_set_tester_connection_type(connection, APX_CONNECTION_TYPE_MONITOR);
   apx_server_test_connection_set_connection_id(connection, connection_id);
   CuAssertIntEquals(tc, 0u, apx_server_test_connection_log_length(connection));
   apx_connection_base_start((apx_connection_base_t *)connection);

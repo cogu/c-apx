@@ -90,7 +90,7 @@ static void test_send_greeting_on_connect(CuTest *tc)
   testsocket_t *sock;
   uint32_t len;
   adt_str_t *str;
-  const char *expected_greeting = "RMFP/1.1\nMessage-Size: 32\nConnection-Type: Monitor\n\n";
+  const char *expected_greeting = "RMFP/1.1\nMessage-Size: 32\n\n";
   const char *data;
   apx_client_socket_connection_t conn;
 
@@ -103,9 +103,9 @@ static void test_send_greeting_on_connect(CuTest *tc)
   CONNECTION_RUN(&conn, sock);
   CuAssertIntEquals(tc, 1, testsocket_spy_get_server_connected_count());
   data = (const char *)testsocket_spy_get_received_data(&len);
-  CuAssertIntEquals(tc, 53, len);
-  CuAssertIntEquals(tc, 52, data[0]);
-  str = adt_str_new_bstr((const uint8_t *)&data[1], (const uint8_t *)&data[1] + 52);
+  CuAssertIntEquals(tc, 28, len);
+  CuAssertIntEquals(tc, 27, data[0]);
+  str = adt_str_new_bstr((const uint8_t *)&data[1], (const uint8_t *)&data[1] + 27);
   CuAssertStrEquals(tc, expected_greeting, adt_str_cstr(str));
   adt_str_delete(str);
 

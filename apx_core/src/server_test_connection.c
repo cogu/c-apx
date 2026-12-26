@@ -58,7 +58,6 @@ apx_error_t apx_server_test_connection_create(apx_server_test_connection_t *self
     self->pending_bytes = 0u;
     self->compatibility_mode = false;
     self->protocol_version_id = RMF_PROTOCOL_VERSION_ID_1_1;
-    self->connection_type = APX_CONNECTION_TYPE_DEFAULT;
     apx_connection_base_vtable_create(&base_connection_vtable, apx_server_test_connection_vdestroy,
       apx_server_test_connection_vstart, apx_server_test_connection_vclose);
     create_connection_interface_vtable(self, &connection_interface);
@@ -270,19 +269,6 @@ void apx_server_test_connection_set_tester_protocol_version(apx_server_test_conn
   }
 }
 
-void apx_server_test_connection_set_tester_connection_type(
-  apx_server_test_connection_t *self, apx_connection_type_t connection_type)
-{
-  if (self != NULL)
-  {
-    self->connection_type = connection_type;
-    if (connection_type != APX_CONNECTION_TYPE_DEFAULT)
-    {
-      self->protocol_version_id = RMF_PROTOCOL_VERSION_ID_1_1;
-    }
-  }
-}
-
 apx_file_manager_t *apx_server_test_connection_get_file_manager(apx_server_test_connection_t *self)
 {
   if (self != NULL)
@@ -321,20 +307,6 @@ apx_error_t apx_server_test_connection_send_greeting_header(apx_server_test_conn
       strcpy(p, RMF_GREETING_1_0_START);
       p += strlen(RMF_GREETING_1_0_START);
       p += sprintf(p, "NumHeader-Format: %d\n", message_format);
-    }
-    if (self->connection_type != APX_CONNECTION_TYPE_DEFAULT)
-    {
-      switch (self->connection_type)
-      {
-      case APX_CONNECTION_TYPE_MONITOR:
-        p += sprintf(p, "%s: Monitor\n", RMF_CONNECTION_TYPE_MONITOR_HDR);
-        break;
-      case APX_CONNECTION_TYPE_EVENT:
-        p += sprintf(p, "%s: Event\n", RMF_CONNECTION_TYPE_MONITOR_HDR);
-        break;
-      default:
-        assert(0);
-      }
     }
     *p++ = '\n';
     greeting_size = (apx_size_t)(p - greeting - NUMHEADER32_SHORT_SIZE);

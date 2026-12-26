@@ -38,8 +38,6 @@
 // PRIVATE FUNCTION PROTOTYPES
 //////////////////////////////////////////////////////////////////////////////
 static void send_greeting_header(apx_client_connection_t *self);
-static void send_monitor_greeting_header(apx_client_connection_t *self);
-static void send_default_greeting_header(apx_client_connection_t *self);
 static apx_error_t remote_file_published_notification(apx_client_connection_t *self, apx_file_t *file);
 static apx_error_t process_new_remote_file(apx_client_connection_t *self, apx_file_t *file);
 static apx_error_t remote_file_write_notification(
@@ -421,42 +419,6 @@ void apx_client_connection_run(apx_client_connection_t *self)
 //////////////////////////////////////////////////////////////////////////////
 
 static void send_greeting_header(apx_client_connection_t *self)
-{
-  if (self->base.connection_type == APX_CONNECTION_TYPE_MONITOR)
-  {
-    send_monitor_greeting_header(self);
-  }
-  else
-  {
-    send_default_greeting_header(self);
-  }
-}
-
-static void send_monitor_greeting_header(apx_client_connection_t *self)
-{
-  int32_t greeting_size;
-  apx_connection_interface_t const *connection;
-  int message_format = 32;
-  char greeting[RMF_GREETING_MAX_LEN];
-  char *p = &greeting[0];
-  strcpy(greeting, RMF_GREETING_1_1_START);
-  p += strlen(greeting);
-  p += sprintf(p, "%s: %d\n", RMF_MESSAGE_SIZE_HDR, message_format);
-  p += sprintf(p, "%s: Monitor\n\n", RMF_CONNECTION_TYPE_MONITOR_HDR);
-  greeting_size = (int32_t)(p - greeting);
-  connection = apx_connection_base_get_connection(&self->base);
-  if (connection != NULL)
-  {
-    int32_t bytes_available = 0;
-    assert((connection->transmit_begin != NULL) && (connection->transmit_end != NULL) &&
-      (connection->transmit_direct_message != NULL));
-    connection->transmit_begin(connection->arg);
-    connection->transmit_direct_message(connection->arg, (uint8_t const *)greeting, greeting_size, &bytes_available);
-    connection->transmit_end(connection->arg);
-  }
-}
-
-static void send_default_greeting_header(apx_client_connection_t *self)
 {
   int32_t greeting_size;
   apx_connection_interface_t const *connection;

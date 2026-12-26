@@ -1657,48 +1657,15 @@ static apx_error_t parse_protocol_header_line(apx_server_connection_t *self, uin
       }
       else
       {
-        result = bstr_match_cstr(begin, end, "Connection-Type:");
-        if (result > begin)
+        int32_t length_of_line = (int32_t)(end - begin);
+        if (length_of_line < MAX_HEADER_LEN)
         {
-          uint8_t const *next = bstr_lstrip(result, end);
-          result = bstr_match_cstr(next, end, "Default");
-          if (result == end)
-          {
-            apx_server_connection_set_connection_type(self, APX_CONNECTION_TYPE_DEFAULT);
-          }
-          else
-          {
-            result = bstr_match_cstr(next, end, "Monitor");
-            if (result == end)
-            {
-              apx_server_connection_set_connection_type(self, APX_CONNECTION_TYPE_MONITOR);
-            }
-            else
-            {
-              result = bstr_match_cstr(next, end, "Event");
-              if (result == end)
-              {
-                apx_server_connection_set_connection_type(self, APX_CONNECTION_TYPE_EVENT);
-              }
-              else
-              {
-                return APX_INVALID_HEADER_ERROR;
-              }
-            }
-          }
+          char tmp[MAX_HEADER_LEN + 1];
+          memcpy(tmp, begin, length_of_line);
+          tmp[length_of_line] = 0;
+          printf("\tUnprocessed header line: '%s'\n", tmp);
         }
-        else
-        {
-          int32_t length_of_line = (int32_t)(end - begin);
-          if (length_of_line < MAX_HEADER_LEN)
-          {
-            char tmp[MAX_HEADER_LEN + 1];
-            memcpy(tmp, begin, length_of_line);
-            tmp[length_of_line] = 0;
-            printf("\tUnprocessed header line: '%s'\n", tmp);
-          }
-          return APX_INVALID_HEADER_ERROR;
-        }
+        return APX_INVALID_HEADER_ERROR;
       }
     }
   }
