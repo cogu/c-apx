@@ -37,6 +37,21 @@ See [Static APX Nodes and Client Library Packaging](design/static_nodes_spec.md)
 * Add `pytest` end-to-end tests exercising static ↔ dynamic and static ↔ static communication through `apx-server` (including signature enforcement and Level 1/2 cache hits) under ASan and TSan.
 * Freeze the verified hand-written `ApxNode_*.c/.h` files as golden references for `py-apx` code generation.
 
+## 3. Boolean Literal Initializers (`=true` / `=false`) & Strict Boolean Type Validation
+
+Align `c-apx` with the updated APX IDL v1.3 specification for lowercase JSON-compatible boolean initializers (`=false`, `=true`) across scalar, array, and nested composite types, and verify JSON boolean handling end-to-end in `apx-node` and `apx-control`.
+
+* **IDL Attribute Parser (`apx_core/src/attribute_parser.c`)**:
+  * Extend `apx_attribute_parser_parse_scalar()` to recognize lowercase `false` and `true` (with strict token-boundary checks so identifiers such as `true1` or `True` fail with `APX_PARSE_ERROR`) and store them as `DTL_SV_BOOL` via `dtl_sv_set_bool()`.
+  * Works recursively inside `{...}` initializer lists for boolean arrays (`b[n]`), records, and nested records (child and grandchild boolean fields).
+* **Type-Strict Validation (`apx_core/src/data_element.c`, `apx_core/src/serializer.c`)**:
+  * Note: `dtl_sv_to_i32/u32/i64/u64/char()` currently coerce `DTL_SV_BOOL` into `0`/`1`, so explicit type guards are required to enforce the IDL v1.3 rule that `false`/`true` are rejected on non-boolean types.
+  * In `apx_data_element_derive_proper_init_value()`, reject `DTL_SV_BOOL` (`APX_VALUE_TYPE_ERROR`) whenever `type_code != APX_TYPE_CODE_BOOL` (covering scalars, arrays, records, and nested records), while continuing to allow `0` and `1` for `b`.
+  * In `state_read_scalar_value_internal()` (`apx_core/src/serializer.c`), reject `DTL_SV_BOOL` for integer types (`UINT8`..`INT64`) so runtime JSON payloads such as `{"IntPort": true}` sent to `apx-node` fail cleanly instead of coercing to `1`.
+* **Unit & Integration Tests**:
+  * Add `apx_unit` tests (`testsuite_attribute_parser.c`, `testsuite_data_element.c`, `testsuite_node_manager_client.c`, `testsuite_vm_pack.c`) covering `=true`/`=false` for scalar `b`, `b[n]`, records with boolean children, nested records with boolean grandchildren, and rejection on non-boolean types and invalid casing/suffixes.
+  * Add `pytest` tests verifying `apx-node` startup with `:=true`/`:=false` (including nested composite initializers), `apx-control <port> true|false` CLI updates on scalar boolean ports, and rejection of JSON `true`/`false` writes to integer ports.
+
 ---
 
 # Release v0.5.1 (Standalone Client Library)
