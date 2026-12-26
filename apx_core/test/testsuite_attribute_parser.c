@@ -51,6 +51,7 @@ static void test_parse_type_attribute_rational_scaling_vehicle_speed(CuTest *tc)
 static void test_parse_combined_type_attributes(CuTest *tc);
 static void test_parse_port_attribute_queue_length(CuTest *tc);
 static void test_parse_port_attribute_parameter(CuTest *tc);
+static void test_parse_init_value_boolean_literals(CuTest *tc);
 
 //////////////////////////////////////////////////////////////////////////////
 // GLOBAL VARIABLES
@@ -89,6 +90,7 @@ CuSuite *testsuite_apx_attributes_parser(void)
   SUITE_ADD_TEST(suite, test_parse_combined_type_attributes);
   SUITE_ADD_TEST(suite, test_parse_port_attribute_queue_length);
   SUITE_ADD_TEST(suite, test_parse_port_attribute_parameter);
+  SUITE_ADD_TEST(suite, test_parse_init_value_boolean_literals);
 
   return suite;
 }
@@ -642,5 +644,82 @@ static void test_parse_port_attribute_parameter(CuTest *tc)
   CuAssertTrue(tc, attr.is_parameter);
 
   apx_port_attributes_destroy(&attr);
+  apx_attribute_parser_destroy(&parser);
+}
+
+static void test_parse_init_value_boolean_literals(CuTest *tc)
+{
+  apx_attribute_parser_t parser;
+  apx_attribute_parser_create(&parser);
+  bool ok = false;
+
+  // 1. Scalar false
+  {
+    const char *s = "false";
+    const uint8_t *begin = (const uint8_t *)s;
+    const uint8_t *end = begin + strlen(s);
+    dtl_dv_t *dv = NULL;
+    CuAssertConstPtrEquals(tc, end, apx_attribute_parser_parse_initializer(&parser, begin, end, &dv));
+    CuAssertPtrNotNull(tc, dv);
+    CuAssertIntEquals(tc, DTL_DV_SCALAR, dtl_dv_type(dv));
+    CuAssertIntEquals(tc, DTL_SV_BOOL, dtl_sv_type((dtl_sv_t *)dv));
+    CuAssertFalse(tc, dtl_sv_to_bool((dtl_sv_t *)dv, &ok));
+    CuAssertTrue(tc, ok);
+    dtl_dec_ref(dv);
+  }
+
+  // 2. Scalar true followed by ,P port attribute
+  {
+    const char *s = "=true,P";
+    const uint8_t *begin = (const uint8_t *)s;
+    const uint8_t *end = begin + strlen(s);
+    apx_port_attributes_t attr;
+    apx_port_attributes_create(&attr);
+    CuAssertConstPtrEquals(tc, end, apx_attribute_parser_parse_port_attributes(&parser, begin, end, &attr));
+    CuAssertTrue(tc, attr.is_parameter);
+    CuAssertPtrNotNull(tc, attr.init_value);
+    CuAssertIntEquals(tc, DTL_DV_SCALAR, dtl_dv_type(attr.init_value));
+    CuAssertIntEquals(tc, DTL_SV_BOOL, dtl_sv_type((dtl_sv_t *)attr.init_value));
+    CuAssertTrue(tc, dtl_sv_to_bool((dtl_sv_t *)attr.init_value, &ok));
+    CuAssertTrue(tc, ok);
+    apx_port_attributes_destroy(&attr);
+  }
+
+  // 3. Nested initializer list containing booleans: {{true, 0}, false}
+  {
+    const char *s = "{{true, 0}, false}";
+    const uint8_t *begin = (const uint8_t *)s;
+    const uint8_t *end = begin + strlen(s);
+    dtl_dv_t *dv = NULL;
+    CuAssertConstPtrEquals(tc, end, apx_attribute_parser_parse_initializer(&parser, begin, end, &dv));
+    CuAssertPtrNotNull(tc, dv);
+    CuAssertIntEquals(tc, DTL_DV_ARRAY, dtl_dv_type(dv));
+    dtl_av_t *outer = (dtl_av_t *)dv;
+    CuAssertIntEquals(tc, 2, dtl_av_length(outer));
+    dtl_av_t *inner = (dtl_av_t *)dtl_av_value(outer, 0);
+    CuAssertIntEquals(tc, DTL_DV_ARRAY, dtl_dv_type((dtl_dv_t *)inner));
+    dtl_sv_t *grandchild_bool = (dtl_sv_t *)dtl_av_value(inner, 0);
+    CuAssertIntEquals(tc, DTL_SV_BOOL, dtl_sv_type(grandchild_bool));
+    CuAssertTrue(tc, dtl_sv_to_bool(grandchild_bool, &ok));
+    dtl_sv_t *child_bool = (dtl_sv_t *)dtl_av_value(outer, 1);
+    CuAssertIntEquals(tc, DTL_SV_BOOL, dtl_sv_type(child_bool));
+    CuAssertFalse(tc, dtl_sv_to_bool(child_bool, &ok));
+    dtl_dec_ref(dv);
+  }
+
+  // 4. Invalid boolean tokens (wrong case or trailing identifier characters)
+  const char *bad_attrs[] = {"=True", "=TRUE", "=False", "=FALSE", "=true1", "=false0", "=true_", "=falsehood", "=tru"};
+  for (size_t i = 0u; i < sizeof(bad_attrs) / sizeof(bad_attrs[0]); ++i)
+  {
+    const uint8_t *begin = (const uint8_t *)bad_attrs[i];
+    const uint8_t *end = begin + strlen(bad_attrs[i]);
+    apx_port_attributes_t attr;
+    apx_port_attributes_create(&attr);
+    CuAssertConstPtrEquals(tc, NULL, apx_attribute_parser_parse_port_attributes(&parser, begin, end, &attr));
+    CuAssertIntEquals(tc, APX_PARSE_ERROR, apx_attribute_parser_get_last_error(&parser, NULL));
+    CuAssertPtrEquals(tc, NULL, attr.init_value);
+    apx_port_attributes_destroy(&attr);
+  }
+
   apx_attribute_parser_destroy(&parser);
 }

@@ -51,6 +51,8 @@ static void test_require_port_compilation_failure_last_port(CuTest *tc);
 static void test_mixed_ports_require_compilation_failure(CuTest *tc);
 static void test_queued_provide_port_rejected(CuTest *tc);
 static void test_queued_require_port_rejected(CuTest *tc);
+static void test_node_containing_boolean_literal_initializers(CuTest *tc);
+static void test_node_rejects_boolean_literals_for_non_boolean_types(CuTest *tc);
 
 
 //////////////////////////////////////////////////////////////////////////////
@@ -86,6 +88,8 @@ CuSuite *testsuite_apx_node_manager_client_mode(void)
   SUITE_ADD_TEST(suite, test_mixed_ports_require_compilation_failure);
   SUITE_ADD_TEST(suite, test_queued_provide_port_rejected);
   SUITE_ADD_TEST(suite, test_queued_require_port_rejected);
+  SUITE_ADD_TEST(suite, test_node_containing_boolean_literal_initializers);
+  SUITE_ADD_TEST(suite, test_node_rejects_boolean_literals_for_non_boolean_types);
 
   return suite;
 }
@@ -663,4 +667,72 @@ static void test_queued_require_port_rejected(CuTest *tc)
   CuAssertIntEquals(tc, 5, apx_node_manager_get_error_line(manager));
   CuAssertUIntEquals(tc, 0u, apx_node_manager_length(manager));
   apx_node_manager_delete(manager);
+}
+
+static void test_node_containing_boolean_literal_initializers(CuTest *tc)
+{
+  const char *apx_text = "APX/1.3\n"
+                         "N\"BoolInitNode\"\n"
+                         "T\"Leaf_t\"{\"Enabled\"b\"Val\"C}\n"
+                         "T\"Mid_t\"{\"Leaf\"T[\"Leaf_t\"]\"Ready\"b}\n"
+                         "T\"Top_t\"{\"Mid\"T[\"Mid_t\"]\"Flags\"b[2]\"Active\"b}\n"
+                         "P\"ScalarTrue\"b:=true\n"
+                         "P\"ScalarFalse\"b:=false\n"
+                         "P\"ScalarOne\"b:=1\n"
+                         "P\"ScalarZero\"b:=0\n"
+                         "P\"BoolArray\"b[3]:={true, false, true}\n"
+                         "P\"ChildRec\"{\"Code\"S\"Active\"b}:={0x1234, true}\n"
+                         "P\"NestedRec\"T[\"Top_t\"]:={{{true, 42}, false}, {false, true}, true}\n"
+                         "P\"RecArray\"{\"Id\"C\"Ok\"b}[2]:={{1, true}, {2, false}}\n"
+                         "R\"ReqNested\"T[\"Top_t\"]:={{{false, 7}, true}, {true, false}, false}\n";
+
+  apx_node_manager_t *manager = apx_node_manager_new(APX_CLIENT_MODE);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_node_manager_build_node(manager, apx_text));
+  apx_node_instance_t *node_instance = apx_node_manager_get_last_attached(manager);
+  CuAssertPtrNotNull(tc, node_instance);
+  apx_node_data_t *node_data = apx_node_instance_get_node_data(node_instance);
+  CuAssertPtrNotNull(tc, node_data);
+
+  // Provide layout: 1+1+1+1 + 3 + (2+1) + (1+1+1+2+1) + (2*2) = 20 bytes
+  CuAssertUIntEquals(tc, 20u, apx_node_data_provide_port_data_size(node_data));
+  uint8_t *prov = apx_node_data_take_provide_port_data_snapshot(node_data);
+  CuAssertPtrNotNull(tc, prov);
+  uint8_t const expected_prov[20] = {
+    1u, 0u, 1u, 0u, // ScalarTrue, ScalarFalse, ScalarOne, ScalarZero
+    1u, 0u, 1u, // BoolArray: {true, false, true}
+    0x34u, 0x12u, 1u, // ChildRec: {0x1234, true}
+    1u, 42u, 0u, 0u, 1u, 1u, // NestedRec: {{{true, 42}, false}, {false, true}, true}
+    1u, 1u, 2u, 0u // RecArray: {{1, true}, {2, false}}
+  };
+  CuAssertIntEquals(tc, 0, memcmp(prov, expected_prov, sizeof(expected_prov)));
+  free(prov);
+
+  // Require layout: Top_t = 6 bytes
+  CuAssertUIntEquals(tc, 6u, apx_node_data_require_port_data_size(node_data));
+  uint8_t *req = apx_node_data_take_require_port_data_snapshot(node_data);
+  CuAssertPtrNotNull(tc, req);
+  uint8_t const expected_req[6] = {0u, 7u, 1u, 1u, 0u, 0u};
+  CuAssertIntEquals(tc, 0, memcmp(req, expected_req, sizeof(expected_req)));
+  free(req);
+
+  apx_node_manager_delete(manager);
+}
+
+static void test_node_rejects_boolean_literals_for_non_boolean_types(CuTest *tc)
+{
+  const char *bad_defs[] = {
+    "APX/1.3\nN\"Bad1\"\nP\"U8Port\"C:=true\n",
+    "APX/1.3\nN\"Bad2\"\nP\"I16Port\"s:=false\n",
+    "APX/1.3\nN\"Bad3\"\nP\"StrPort\"a[4]:=true\n",
+    "APX/1.3\nN\"Bad4\"\nP\"ArrPort\"S[2]:={0, false}\n",
+    ("APX/1.3\nN\"Bad5\"\nT\"Inner\"{\"Count\"C\"Flag\"b}\nT\"Outer\"{\"In\"T[\"Inner\"]\"Ok\"b}\n"
+     "P\"Nested\"T[\"Outer\"]:={{true, true}, false}\n"),
+  };
+  for (size_t i = 0u; i < sizeof(bad_defs) / sizeof(bad_defs[0]); ++i)
+  {
+    apx_node_manager_t *manager = apx_node_manager_new(APX_CLIENT_MODE);
+    CuAssertIntEquals(tc, APX_VALUE_TYPE_ERROR, apx_node_manager_build_node(manager, bad_defs[i]));
+    CuAssertUIntEquals(tc, 0u, apx_node_manager_length(manager));
+    apx_node_manager_delete(manager);
+  }
 }

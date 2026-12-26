@@ -46,6 +46,7 @@ static void test_apx_vm_pack_byte(CuTest *tc);
 static void test_apx_vm_pack_char_string(CuTest *tc);
 static void test_apx_vm_pack_record_u16_u8(CuTest *tc);
 static void test_apx_vm_pack_array_of_record_u16_u8(CuTest *tc);
+static void test_apx_vm_pack_rejects_bool_for_non_boolean_types(CuTest *tc);
 
 
 //////////////////////////////////////////////////////////////////////////////
@@ -75,6 +76,7 @@ CuSuite *testsuite_apx_vm_pack(void)
   SUITE_ADD_TEST(suite, test_apx_vm_pack_char_string);
   SUITE_ADD_TEST(suite, test_apx_vm_pack_record_u16_u8);
   SUITE_ADD_TEST(suite, test_apx_vm_pack_array_of_record_u16_u8);
+  SUITE_ADD_TEST(suite, test_apx_vm_pack_rejects_bool_for_non_boolean_types);
 
 
   return suite;
@@ -937,6 +939,50 @@ static void test_apx_vm_pack_array_of_record_u16_u8(CuTest *tc)
   apx_vm_delete(vm);
   dtl_dec_ref(av);
   APX_PROGRAM_DELETE(program);
+  apx_compiler_destroy(&compiler);
+  apx_node_delete(node);
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+}
+
+static void test_apx_vm_pack_rejects_bool_for_non_boolean_types(CuTest *tc)
+{
+  const char *apx_text = "APX/1.3\n"
+                         "N\"StrictBoolNode\"\n"
+                         "P\"U8Port\"C\n"
+                         "P\"RangedU16\"S(0,100)\n"
+                         "P\"FixedStr\"a[8]\n"
+                         "P\"DynStr\"A[8*]\n";
+  apx_parser_t parser;
+  apx_istream_t stream;
+  apx_compiler_t compiler;
+  apx_error_t error_code = APX_NO_ERROR;
+  apx_vm_t *vm = apx_vm_new();
+  dtl_sv_t *bool_sv = dtl_sv_make_bool(true);
+  uint8_t buf[16];
+  memset(buf, 0, sizeof(buf));
+
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+  CuAssertUIntEquals(tc, APX_NO_ERROR, apx_parser_parse_cstr(&parser, apx_text));
+  apx_node_t *node = apx_parser_take_last_node(&parser);
+  CuAssertPtrNotNull(tc, node);
+  apx_compiler_create(&compiler);
+
+  for (int32_t i = 0; i < 4; ++i)
+  {
+    apx_port_t *port = apx_node_get_provide_port(node, i);
+    apx_program_t *prog = apx_compiler_compile_port(&compiler, port, APX_PACK_PROGRAM, &error_code);
+    CuAssertPtrNotNull(tc, prog);
+    CuAssertIntEquals(tc, APX_NO_ERROR, error_code);
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_select_program(vm, prog));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_set_write_buffer(vm, buf, sizeof(buf)));
+    CuAssertIntEquals(tc, APX_VALUE_TYPE_ERROR, apx_vm_pack_value(vm, (dtl_dv_t *)bool_sv));
+    APX_PROGRAM_DELETE(prog);
+  }
+
+  dtl_dec_ref(bool_sv);
+  apx_vm_delete(vm);
   apx_compiler_destroy(&compiler);
   apx_node_delete(node);
   apx_parser_destroy(&parser);

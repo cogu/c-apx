@@ -1025,6 +1025,10 @@ static apx_error_t state_determine_array_length_from_value(apx_vm_write_state_t 
       adt_bytearray_t const *tmp = dtl_sv_get_bytearray(self->value.sv);
       self->array_len = adt_bytearray_length(tmp);
     }
+    else if (sv_type == DTL_SV_BOOL)
+    {
+      return APX_VALUE_TYPE_ERROR;
+    }
     break;
   case DTL_DV_ARRAY:
     self->array_len = dtl_av_length(self->value.av);
@@ -1134,6 +1138,10 @@ static apx_error_t state_read_scalar_value_internal(
   apx_error_t retval = APX_NO_ERROR;
   bool ok = false;
   assert(sv != NULL);
+  if ((type_code != APX_TYPE_CODE_BOOL) && (dtl_sv_type(sv) == DTL_SV_BOOL))
+  {
+    return APX_VALUE_TYPE_ERROR;
+  }
   switch (type_code)
   {
   case APX_TYPE_CODE_UINT8:
@@ -1657,7 +1665,7 @@ static apx_error_t serializer_pack_array_of_scalar(apx_vm_serializer_t *self)
 static apx_error_t serializer_pack_string(apx_vm_serializer_t *self)
 {
   assert(self->state != NULL);
-  if (self->state->value_type != DTL_DV_SCALAR)
+  if ((self->state->value_type != DTL_DV_SCALAR) || (dtl_sv_type(self->state->value.sv) == DTL_SV_BOOL))
   {
     return APX_VALUE_TYPE_ERROR;
   }

@@ -49,6 +49,9 @@ static uint8_t const *apx_attribute_parser_parse_scalar(
 static uint8_t const *apx_attribute_parser_parse_integer_literal(
   uint8_t const *next, uint8_t const *end, bool unary_minus, dtl_sv_t *sv);
 static uint8_t const *apx_attribute_parser_parse_string_literal(uint8_t const *begin, uint8_t const *end, dtl_sv_t *sv);
+static uint8_t const *apx_attribute_parser_parse_boolean_literal(
+  uint8_t const *begin, uint8_t const *end, dtl_sv_t *sv);
+static bool is_ident_continue(uint8_t c);
 static uint8_t const *apx_attribute_parser_parse_array_length(
   apx_attribute_parser_t *self, uint8_t const *begin, uint8_t const *end, uint32_t *length);
 static uint8_t const *apx_attribute_parser_parse_value_table(
@@ -849,6 +852,22 @@ static uint8_t const *apx_attribute_parser_parse_scalar(
         return NULL;
       }
     }
+    else if ((c == 'f') || (c == 't'))
+    {
+      uint8_t const *result;
+      self->state->sv = dtl_sv_new();
+      result = apx_attribute_parser_parse_boolean_literal(next, end, self->state->sv);
+      if (result > next)
+      {
+        assert(result <= end);
+        next = result;
+      }
+      else
+      {
+        apx_attribute_parser_set_error(self, APX_PARSE_ERROR, next);
+        return NULL;
+      }
+    }
   }
   return next;
 }
@@ -894,6 +913,38 @@ static uint8_t const *apx_attribute_parser_parse_string_literal(uint8_t const *b
   }
   adt_str_destroy(&decoded);
   return next;
+}
+
+static uint8_t const *apx_attribute_parser_parse_boolean_literal(uint8_t const *begin, uint8_t const *end, dtl_sv_t *sv)
+{
+  assert((begin < end) && (sv != NULL));
+  uint8_t const *result = bstr_match_cstr(begin, end, "false");
+  if (result > begin)
+  {
+    if ((result == end) || !is_ident_continue(*result))
+    {
+      dtl_sv_set_bool(sv, false);
+      return result;
+    }
+    return NULL;
+  }
+  result = bstr_match_cstr(begin, end, "true");
+  if (result > begin)
+  {
+    if ((result == end) || !is_ident_continue(*result))
+    {
+      dtl_sv_set_bool(sv, true);
+      return result;
+    }
+    return NULL;
+  }
+  return NULL;
+}
+
+static bool is_ident_continue(uint8_t c)
+{
+  return ((c >= (uint8_t)'a') && (c <= (uint8_t)'z')) || ((c >= (uint8_t)'A') && (c <= (uint8_t)'Z')) ||
+    ((c >= (uint8_t)'0') && (c <= (uint8_t)'9')) || (c == (uint8_t)'_');
 }
 
 static uint8_t const *apx_attribute_parser_parse_array_length(

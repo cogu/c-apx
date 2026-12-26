@@ -37,7 +37,9 @@ See [Static APX Nodes and Client Library Packaging](design/static_nodes_spec.md)
 * Add `pytest` end-to-end tests exercising static ↔ dynamic and static ↔ static communication through `apx-server` (including signature enforcement and Level 1/2 cache hits) under ASan and TSan.
 * Freeze the verified hand-written `ApxNode_*.c/.h` files as golden references for `py-apx` code generation.
 
-## 3. Boolean Literal Initializers (`=true` / `=false`) & Strict Boolean Type Validation
+## 3. Boolean Literal Initializers (`=true` / `=false`) & Strict Boolean Type Validation (Completed)
+
+* **Status:** Completed. Added lowercase `false`/`true` boolean literal parsing with strict identifier-boundary checks in `apx_core/src/attribute_parser.c`, rejected `DTL_SV_BOOL` for non-boolean types in `apx_core/src/data_element.c` (`apx_data_element_derive_proper_init_value`) and `apx_core/src/serializer.c` (`state_read_scalar_value_internal`, `serializer_pack_string`, `state_determine_array_length_from_value`), and verified across `testsuite_attribute_parser.c`, `testsuite_node_manager_client.c`, `testsuite_vm_pack.c`, and `tests/test_boolean_literals.py` (including scalar, array, child/grandchild nested records, and `apx-control`/`apx-node` JSON `true`/`false`).
 
 Align `c-apx` with the updated APX IDL v1.3 specification for lowercase JSON-compatible boolean initializers (`=false`, `=true`) across scalar, array, and nested composite types, and verify JSON boolean handling end-to-end in `apx-node` and `apx-control`.
 

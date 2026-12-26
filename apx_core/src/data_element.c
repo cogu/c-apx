@@ -732,6 +732,12 @@ apx_error_t apx_data_element_derive_proper_init_value(
             dtl_dv_t *parsed_child_dv = dtl_av_value(parsed_av, (int32_t)i);
             if (dtl_dv_type(parsed_child_dv) == DTL_DV_SCALAR)
             {
+              dtl_sv_t const *child_sv = (dtl_sv_t const *)parsed_child_dv;
+              if ((dtl_sv_type(child_sv) == DTL_SV_BOOL) && (type_code != APX_TYPE_CODE_BOOL))
+              {
+                dtl_av_delete(derived_av);
+                return APX_VALUE_TYPE_ERROR;
+              }
               dtl_av_push(derived_av, parsed_child_dv, true);
             }
             else
@@ -771,6 +777,11 @@ apx_error_t apx_data_element_derive_proper_init_value(
   {
     if (dtl_dv_type(parsed_value) == DTL_DV_SCALAR)
     {
+      dtl_sv_t const *parsed_sv = (dtl_sv_t const *)parsed_value;
+      if ((dtl_sv_type(parsed_sv) == DTL_SV_BOOL) && (type_code != APX_TYPE_CODE_BOOL))
+      {
+        return APX_VALUE_TYPE_ERROR;
+      }
       *derived_value = parsed_value;
       dtl_inc_ref(parsed_value);
     }
@@ -1086,6 +1097,7 @@ static apx_error_t derive_hash_init_value(apx_data_element_t *self, dtl_av_t *pa
   }
   if (num_children != dtl_av_length(parsed_av))
   {
+    dtl_hv_delete(hv);
     return APX_VALUE_LENGTH_ERROR;
   }
   for (int32_t i = 0; i < num_children; i++)
