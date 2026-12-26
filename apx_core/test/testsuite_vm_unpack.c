@@ -51,6 +51,10 @@ static void test_apx_vm_roundtrip_utf8_and_latin1_strings(CuTest *tc);
 static void test_apx_vm_unpack_record_u16_u8(CuTest *tc);
 static void test_apx_vm_unpack_array_of_record_u16_u8(CuTest *tc);
 static void test_apx_vm_unpack_record_element_with_range_check(CuTest *tc);
+static void test_apx_vm_roundtrip_empty_dynamic_arrays(CuTest *tc);
+static void test_apx_vm_roundtrip_dynamic_array_of_records(CuTest *tc);
+static void test_apx_vm_roundtrip_record_with_array_fields(CuTest *tc);
+static void test_apx_vm_roundtrip_fixed_array_of_records(CuTest *tc);
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE VARIABLES
@@ -84,6 +88,10 @@ CuSuite *testsuite_apx_vm_unpack(void)
   SUITE_ADD_TEST(suite, test_apx_vm_unpack_record_u16_u8);
   SUITE_ADD_TEST(suite, test_apx_vm_unpack_array_of_record_u16_u8);
   SUITE_ADD_TEST(suite, test_apx_vm_unpack_record_element_with_range_check);
+  SUITE_ADD_TEST(suite, test_apx_vm_roundtrip_empty_dynamic_arrays);
+  SUITE_ADD_TEST(suite, test_apx_vm_roundtrip_dynamic_array_of_records);
+  SUITE_ADD_TEST(suite, test_apx_vm_roundtrip_record_with_array_fields);
+  SUITE_ADD_TEST(suite, test_apx_vm_roundtrip_fixed_array_of_records);
 
   return suite;
 }
@@ -1347,6 +1355,463 @@ static void test_apx_vm_roundtrip_utf8_and_latin1_strings(CuTest *tc)
   APX_PROGRAM_DELETE(utf8_unpack);
   APX_PROGRAM_DELETE(latin1_pack);
   APX_PROGRAM_DELETE(latin1_unpack);
+  apx_compiler_destroy(&compiler);
+  apx_node_delete(node);
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+}
+
+static void test_apx_vm_roundtrip_empty_dynamic_arrays(CuTest *tc)
+{
+  const char *apx_text = "APX/1.3\n"
+                         "N\"EmptyDynNode\"\n"
+                         "P\"DynScalars\"S[4*]\n"
+                         "P\"DynLatin1\"a[8*]\n"
+                         "P\"DynUtf8\"A[8*]\n"
+                         "P\"DynBytes\"B[8*]\n"
+                         "P\"DynRecords\"{\"Code\"S\"Label\"a[9*]}[4*]\n";
+  apx_parser_t parser;
+  apx_istream_t stream;
+  apx_compiler_t compiler;
+  apx_error_t error_code = APX_NO_ERROR;
+  apx_vm_t *vm = apx_vm_new();
+
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+  CuAssertUIntEquals(tc, APX_NO_ERROR, apx_parser_parse_cstr(&parser, apx_text));
+  apx_node_t *node = apx_parser_take_last_node(&parser);
+  CuAssertPtrNotNull(tc, node);
+  apx_compiler_create(&compiler);
+
+  // 1. Empty dynamic scalar array S[4*]
+  {
+    apx_port_t *port = apx_node_get_provide_port(node, 0);
+    apx_program_t *pack_prog = apx_compiler_compile_port(&compiler, port, APX_PACK_PROGRAM, &error_code);
+    CuAssertIntEquals(tc, APX_NO_ERROR, error_code);
+    apx_program_t *unpack_prog = apx_compiler_compile_port(&compiler, port, APX_UNPACK_PROGRAM, &error_code);
+    CuAssertIntEquals(tc, APX_NO_ERROR, error_code);
+
+    uint8_t wire[1u + 4u * 2u];
+    memset(wire, 0xAA, sizeof(wire));
+    dtl_av_t *empty_av = dtl_av_new();
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_select_program(vm, pack_prog));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_set_write_buffer(vm, wire, sizeof(wire)));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_pack_value(vm, (dtl_dv_t *)empty_av));
+    CuAssertUIntEquals(tc, 0u, wire[0]);
+    dtl_dec_ref(empty_av);
+
+    dtl_dv_t *out = NULL;
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_select_program(vm, unpack_prog));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_set_read_buffer(vm, wire, sizeof(wire)));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_unpack_value(vm, &out));
+    CuAssertPtrNotNull(tc, out);
+    CuAssertIntEquals(tc, DTL_DV_ARRAY, dtl_dv_type(out));
+    CuAssertIntEquals(tc, 0, dtl_av_length((dtl_av_t *)out));
+    dtl_dec_ref(out);
+    APX_PROGRAM_DELETE(pack_prog);
+    APX_PROGRAM_DELETE(unpack_prog);
+  }
+
+  // 2 & 3. Empty dynamic Latin-1 string a[8*] and UTF-8 string A[8*]
+  for (int32_t port_idx = 1; port_idx <= 2; port_idx++)
+  {
+    apx_port_t *port = apx_node_get_provide_port(node, port_idx);
+    apx_program_t *pack_prog = apx_compiler_compile_port(&compiler, port, APX_PACK_PROGRAM, &error_code);
+    CuAssertIntEquals(tc, APX_NO_ERROR, error_code);
+    apx_program_t *unpack_prog = apx_compiler_compile_port(&compiler, port, APX_UNPACK_PROGRAM, &error_code);
+    CuAssertIntEquals(tc, APX_NO_ERROR, error_code);
+
+    uint8_t wire[1u + 8u];
+    memset(wire, 0xAA, sizeof(wire));
+    dtl_sv_t *empty_sv = dtl_sv_make_cstr("");
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_select_program(vm, pack_prog));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_set_write_buffer(vm, wire, sizeof(wire)));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_pack_value(vm, (dtl_dv_t *)empty_sv));
+    CuAssertUIntEquals(tc, 0u, wire[0]);
+    dtl_dec_ref(empty_sv);
+
+    dtl_dv_t *out = NULL;
+    bool ok = false;
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_select_program(vm, unpack_prog));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_set_read_buffer(vm, wire, sizeof(wire)));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_unpack_value(vm, &out));
+    CuAssertPtrNotNull(tc, out);
+    CuAssertIntEquals(tc, DTL_DV_SCALAR, dtl_dv_type(out));
+    CuAssertStrEquals(tc, "", dtl_sv_to_cstr((dtl_sv_t *)out, &ok));
+    CuAssertTrue(tc, ok);
+    dtl_dec_ref(out);
+    APX_PROGRAM_DELETE(pack_prog);
+    APX_PROGRAM_DELETE(unpack_prog);
+  }
+
+  // 4. Empty dynamic byte array B[8*]
+  {
+    apx_port_t *port = apx_node_get_provide_port(node, 3);
+    apx_program_t *pack_prog = apx_compiler_compile_port(&compiler, port, APX_PACK_PROGRAM, &error_code);
+    CuAssertIntEquals(tc, APX_NO_ERROR, error_code);
+    apx_program_t *unpack_prog = apx_compiler_compile_port(&compiler, port, APX_UNPACK_PROGRAM, &error_code);
+    CuAssertIntEquals(tc, APX_NO_ERROR, error_code);
+
+    uint8_t wire[1u + 8u];
+    memset(wire, 0xAA, sizeof(wire));
+    uint8_t const dummy = 0u;
+    dtl_sv_t *empty_bytes = dtl_sv_make_bytearray_raw(&dummy, 0u);
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_select_program(vm, pack_prog));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_set_write_buffer(vm, wire, sizeof(wire)));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_pack_value(vm, (dtl_dv_t *)empty_bytes));
+    CuAssertUIntEquals(tc, 0u, wire[0]);
+    dtl_dec_ref(empty_bytes);
+
+    dtl_dv_t *out = NULL;
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_select_program(vm, unpack_prog));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_set_read_buffer(vm, wire, sizeof(wire)));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_unpack_value(vm, &out));
+    CuAssertPtrNotNull(tc, out);
+    CuAssertIntEquals(tc, DTL_DV_SCALAR, dtl_dv_type(out));
+    CuAssertIntEquals(tc, DTL_SV_BYTEARRAY, dtl_sv_type((dtl_sv_t *)out));
+    adt_bytearray_t const *ba = dtl_sv_get_bytearray((dtl_sv_t *)out);
+    CuAssertPtrNotNull(tc, ba);
+    CuAssertUIntEquals(tc, 0u, adt_bytearray_length(ba));
+    dtl_dec_ref(out);
+    APX_PROGRAM_DELETE(pack_prog);
+    APX_PROGRAM_DELETE(unpack_prog);
+  }
+
+  // 5. Empty dynamic array of records {"Code"S"Label"a[9*]}[4*]
+  {
+    apx_port_t *port = apx_node_get_provide_port(node, 4);
+    apx_program_t *pack_prog = apx_compiler_compile_port(&compiler, port, APX_PACK_PROGRAM, &error_code);
+    CuAssertIntEquals(tc, APX_NO_ERROR, error_code);
+    apx_program_t *unpack_prog = apx_compiler_compile_port(&compiler, port, APX_UNPACK_PROGRAM, &error_code);
+    CuAssertIntEquals(tc, APX_NO_ERROR, error_code);
+
+    uint8_t wire[1u + 4u * 12u];
+    memset(wire, 0xAA, sizeof(wire));
+    dtl_av_t *empty_av = dtl_av_new();
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_select_program(vm, pack_prog));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_set_write_buffer(vm, wire, sizeof(wire)));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_pack_value(vm, (dtl_dv_t *)empty_av));
+    CuAssertUIntEquals(tc, 0u, wire[0]);
+    dtl_dec_ref(empty_av);
+
+    dtl_dv_t *out = NULL;
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_select_program(vm, unpack_prog));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_set_read_buffer(vm, wire, sizeof(wire)));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_unpack_value(vm, &out));
+    CuAssertPtrNotNull(tc, out);
+    CuAssertIntEquals(tc, DTL_DV_ARRAY, dtl_dv_type(out));
+    CuAssertIntEquals(tc, 0, dtl_av_length((dtl_av_t *)out));
+    dtl_dec_ref(out);
+    APX_PROGRAM_DELETE(pack_prog);
+    APX_PROGRAM_DELETE(unpack_prog);
+  }
+
+  apx_vm_delete(vm);
+  apx_compiler_destroy(&compiler);
+  apx_node_delete(node);
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+}
+
+static void test_apx_vm_roundtrip_dynamic_array_of_records(CuTest *tc)
+{
+  const char *apx_text = "APX/1.3\n"
+                         "N\"DiagLogNode\"\n"
+                         "T\"DiagEvent_t\"{\"Code\"S\"Severity\"C(0,3)\"Label\"a[9*]}\n"
+                         "T\"DiagLog_t\"T[\"DiagEvent_t\"][4*]\n"
+                         "P\"DiagLog\"T[\"DiagLog_t\"]\n";
+  apx_parser_t parser;
+  apx_istream_t stream;
+  apx_compiler_t compiler;
+  apx_error_t error_code = APX_NO_ERROR;
+  apx_vm_t *vm = apx_vm_new();
+
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+  CuAssertUIntEquals(tc, APX_NO_ERROR, apx_parser_parse_cstr(&parser, apx_text));
+  apx_node_t *node = apx_parser_take_last_node(&parser);
+  CuAssertPtrNotNull(tc, node);
+  apx_port_t *port = apx_node_get_provide_port(node, 0);
+  CuAssertPtrNotNull(tc, port);
+  apx_compiler_create(&compiler);
+  apx_program_t *pack_prog = apx_compiler_compile_port(&compiler, port, APX_PACK_PROGRAM, &error_code);
+  CuAssertIntEquals(tc, APX_NO_ERROR, error_code);
+  apx_program_t *unpack_prog = apx_compiler_compile_port(&compiler, port, APX_UNPACK_PROGRAM, &error_code);
+  CuAssertIntEquals(tc, APX_NO_ERROR, error_code);
+
+  // 1. Two elements with short labels verify uniform 13-byte padded_next stride
+  {
+    dtl_av_t *av = dtl_av_new();
+    dtl_hv_t *e0 = dtl_hv_new();
+    dtl_hv_set_cstr(e0, "Code", (dtl_dv_t *)dtl_sv_make_u32(0x1234u), false);
+    dtl_hv_set_cstr(e0, "Severity", (dtl_dv_t *)dtl_sv_make_u32(1u), false);
+    dtl_hv_set_cstr(e0, "Label", (dtl_dv_t *)dtl_sv_make_cstr("OK"), false);
+    dtl_av_push(av, (dtl_dv_t *)e0, false);
+
+    dtl_hv_t *e1 = dtl_hv_new();
+    dtl_hv_set_cstr(e1, "Code", (dtl_dv_t *)dtl_sv_make_u32(0xABCDu), false);
+    dtl_hv_set_cstr(e1, "Severity", (dtl_dv_t *)dtl_sv_make_u32(3u), false);
+    dtl_hv_set_cstr(e1, "Label", (dtl_dv_t *)dtl_sv_make_cstr("ERR"), false);
+    dtl_av_push(av, (dtl_dv_t *)e1, false);
+
+    uint8_t wire[53];
+    memset(wire, 0, sizeof(wire));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_select_program(vm, pack_prog));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_set_write_buffer(vm, wire, sizeof(wire)));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_pack_value(vm, (dtl_dv_t *)av));
+    dtl_dec_ref(av);
+
+    // Check exact wire offsets: count at [0], e0 at [1..13], e1 at [14..26]
+    CuAssertUIntEquals(tc, 2u, wire[0]);
+    CuAssertUIntEquals(tc, 0x34u, wire[1]);
+    CuAssertUIntEquals(tc, 0x12u, wire[2]);
+    CuAssertUIntEquals(tc, 1u, wire[3]);
+    CuAssertUIntEquals(tc, 2u, wire[4]);
+    CuAssertUIntEquals(tc, 'O', wire[5]);
+    CuAssertUIntEquals(tc, 'K', wire[6]);
+    CuAssertUIntEquals(tc, 0xCDu, wire[14]);
+    CuAssertUIntEquals(tc, 0xABu, wire[15]);
+    CuAssertUIntEquals(tc, 3u, wire[16]);
+    CuAssertUIntEquals(tc, 3u, wire[17]);
+    CuAssertUIntEquals(tc, 'E', wire[18]);
+    CuAssertUIntEquals(tc, 'R', wire[19]);
+    CuAssertUIntEquals(tc, 'R', wire[20]);
+
+    dtl_dv_t *out = NULL;
+    bool ok = false;
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_select_program(vm, unpack_prog));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_set_read_buffer(vm, wire, sizeof(wire)));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_unpack_value(vm, &out));
+    CuAssertPtrNotNull(tc, out);
+    CuAssertIntEquals(tc, DTL_DV_ARRAY, dtl_dv_type(out));
+    dtl_av_t *out_av = (dtl_av_t *)out;
+    CuAssertIntEquals(tc, 2, dtl_av_length(out_av));
+
+    dtl_hv_t *out0 = (dtl_hv_t *)dtl_av_value(out_av, 0);
+    CuAssertUIntEquals(tc, 0x1234u, dtl_sv_to_u32((dtl_sv_t *)dtl_hv_get_cstr(out0, "Code"), &ok));
+    CuAssertTrue(tc, ok);
+    CuAssertUIntEquals(tc, 1u, dtl_sv_to_u32((dtl_sv_t *)dtl_hv_get_cstr(out0, "Severity"), &ok));
+    CuAssertTrue(tc, ok);
+    CuAssertStrEquals(tc, "OK", dtl_sv_to_cstr((dtl_sv_t *)dtl_hv_get_cstr(out0, "Label"), &ok));
+    CuAssertTrue(tc, ok);
+
+    dtl_hv_t *out1 = (dtl_hv_t *)dtl_av_value(out_av, 1);
+    CuAssertUIntEquals(tc, 0xABCDu, dtl_sv_to_u32((dtl_sv_t *)dtl_hv_get_cstr(out1, "Code"), &ok));
+    CuAssertTrue(tc, ok);
+    CuAssertUIntEquals(tc, 3u, dtl_sv_to_u32((dtl_sv_t *)dtl_hv_get_cstr(out1, "Severity"), &ok));
+    CuAssertTrue(tc, ok);
+    CuAssertStrEquals(tc, "ERR", dtl_sv_to_cstr((dtl_sv_t *)dtl_hv_get_cstr(out1, "Label"), &ok));
+    CuAssertTrue(tc, ok);
+    dtl_dec_ref(out);
+  }
+
+  // 2. Out-of-range array length (>4) and out-of-range Severity (>3) are rejected
+  {
+    uint8_t bad_len_wire[53];
+    memset(bad_len_wire, 0, sizeof(bad_len_wire));
+    bad_len_wire[0] = 5u;
+    dtl_dv_t *out = NULL;
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_select_program(vm, unpack_prog));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_set_read_buffer(vm, bad_len_wire, sizeof(bad_len_wire)));
+    CuAssertIntEquals(tc, APX_VALUE_LENGTH_ERROR, apx_vm_unpack_value(vm, &out));
+    if (out != NULL)
+    {
+      dtl_dec_ref(out);
+    }
+
+    uint8_t bad_sev_wire[53];
+    memset(bad_sev_wire, 0, sizeof(bad_sev_wire));
+    bad_sev_wire[0] = 1u;
+    bad_sev_wire[3] = 4u; // Severity > 3
+    out = NULL;
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_select_program(vm, unpack_prog));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_set_read_buffer(vm, bad_sev_wire, sizeof(bad_sev_wire)));
+    CuAssertIntEquals(tc, APX_VALUE_RANGE_ERROR, apx_vm_unpack_value(vm, &out));
+    if (out != NULL)
+    {
+      dtl_dec_ref(out);
+    }
+  }
+
+  apx_vm_delete(vm);
+  APX_PROGRAM_DELETE(pack_prog);
+  APX_PROGRAM_DELETE(unpack_prog);
+  apx_compiler_destroy(&compiler);
+  apx_node_delete(node);
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+}
+
+static void test_apx_vm_roundtrip_record_with_array_fields(CuTest *tc)
+{
+  const char *apx_text =
+    "APX/1.3\n"
+    "N\"FrameNode\"\n"
+    "T\"PayloadBlob_t\"B[8*]\n"
+    "T\"SensorFrame_t\"{\"Header\"B[4]\"Readings\"s(-500,500)[3]\"Payload\"T[\"PayloadBlob_t\"]\"Seq\"C}\n"
+    "P\"SensorFrame\"T[\"SensorFrame_t\"]\n";
+  apx_parser_t parser;
+  apx_istream_t stream;
+  apx_compiler_t compiler;
+  apx_error_t error_code = APX_NO_ERROR;
+  apx_vm_t *vm = apx_vm_new();
+
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+  CuAssertUIntEquals(tc, APX_NO_ERROR, apx_parser_parse_cstr(&parser, apx_text));
+  apx_node_t *node = apx_parser_take_last_node(&parser);
+  CuAssertPtrNotNull(tc, node);
+  apx_port_t *port = apx_node_get_provide_port(node, 0);
+  CuAssertPtrNotNull(tc, port);
+  apx_compiler_create(&compiler);
+  apx_program_t *pack_prog = apx_compiler_compile_port(&compiler, port, APX_PACK_PROGRAM, &error_code);
+  CuAssertIntEquals(tc, APX_NO_ERROR, error_code);
+  apx_program_t *unpack_prog = apx_compiler_compile_port(&compiler, port, APX_UNPACK_PROGRAM, &error_code);
+  CuAssertIntEquals(tc, APX_NO_ERROR, error_code);
+
+  // Test both populated (3-byte) and empty (0-byte) dynamic Payload; Seq must always be at offset 19
+  uint32_t const payload_lens[2] = {3u, 0u};
+  uint8_t const payload_data[3] = {0xAAu, 0xBBu, 0xCCu};
+  for (size_t case_idx = 0u; case_idx < 2u; case_idx++)
+  {
+    uint32_t const payload_len = payload_lens[case_idx];
+    uint8_t const header_bytes[4] = {0xDEu, 0xADu, 0xBEu, 0xEFu};
+    dtl_av_t *readings = dtl_av_new();
+    dtl_av_push(readings, (dtl_dv_t *)dtl_sv_make_i32(-250), false);
+    dtl_av_push(readings, (dtl_dv_t *)dtl_sv_make_i32(0), false);
+    dtl_av_push(readings, (dtl_dv_t *)dtl_sv_make_i32(450), false);
+
+    dtl_hv_t *frame = dtl_hv_new();
+    dtl_hv_set_cstr(frame, "Header", (dtl_dv_t *)dtl_sv_make_bytearray_raw(header_bytes, 4u), false);
+    dtl_hv_set_cstr(frame, "Readings", (dtl_dv_t *)readings, false);
+    dtl_hv_set_cstr(frame, "Payload", (dtl_dv_t *)dtl_sv_make_bytearray_raw(payload_data, payload_len), false);
+    dtl_hv_set_cstr(frame, "Seq", (dtl_dv_t *)dtl_sv_make_u32(42u + (uint32_t)case_idx), false);
+
+    uint8_t wire[20];
+    memset(wire, 0, sizeof(wire));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_select_program(vm, pack_prog));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_set_write_buffer(vm, wire, sizeof(wire)));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_pack_value(vm, (dtl_dv_t *)frame));
+    dtl_dec_ref(frame);
+
+    CuAssertIntEquals(tc, 0, memcmp(wire, header_bytes, 4u));
+    CuAssertUIntEquals(tc, payload_len, wire[10]);
+    if (payload_len > 0u)
+    {
+      CuAssertIntEquals(tc, 0, memcmp(&wire[11], payload_data, payload_len));
+    }
+    CuAssertUIntEquals(tc, 42u + (uint32_t)case_idx, wire[19]);
+
+    dtl_dv_t *out = NULL;
+    bool ok = false;
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_select_program(vm, unpack_prog));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_set_read_buffer(vm, wire, sizeof(wire)));
+    CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_unpack_value(vm, &out));
+    CuAssertPtrNotNull(tc, out);
+    CuAssertIntEquals(tc, DTL_DV_HASH, dtl_dv_type(out));
+    dtl_hv_t *out_hv = (dtl_hv_t *)out;
+
+    adt_bytearray_t const *out_hdr = dtl_sv_get_bytearray((dtl_sv_t *)dtl_hv_get_cstr(out_hv, "Header"));
+    CuAssertPtrNotNull(tc, out_hdr);
+    CuAssertUIntEquals(tc, 4u, adt_bytearray_length(out_hdr));
+    CuAssertIntEquals(tc, 0, memcmp(adt_bytearray_data(out_hdr), header_bytes, 4u));
+
+    dtl_av_t *out_readings = (dtl_av_t *)dtl_hv_get_cstr(out_hv, "Readings");
+    CuAssertIntEquals(tc, 3, dtl_av_length(out_readings));
+    CuAssertIntEquals(tc, -250, dtl_sv_to_i32((dtl_sv_t *)dtl_av_value(out_readings, 0), &ok));
+    CuAssertTrue(tc, ok);
+    CuAssertIntEquals(tc, 0, dtl_sv_to_i32((dtl_sv_t *)dtl_av_value(out_readings, 1), &ok));
+    CuAssertTrue(tc, ok);
+    CuAssertIntEquals(tc, 450, dtl_sv_to_i32((dtl_sv_t *)dtl_av_value(out_readings, 2), &ok));
+    CuAssertTrue(tc, ok);
+
+    adt_bytearray_t const *out_payload = dtl_sv_get_bytearray((dtl_sv_t *)dtl_hv_get_cstr(out_hv, "Payload"));
+    CuAssertPtrNotNull(tc, out_payload);
+    CuAssertUIntEquals(tc, payload_len, adt_bytearray_length(out_payload));
+    if (payload_len > 0u)
+    {
+      CuAssertIntEquals(tc, 0, memcmp(adt_bytearray_data(out_payload), payload_data, payload_len));
+    }
+    CuAssertUIntEquals(tc, 42u + (uint32_t)case_idx, dtl_sv_to_u32((dtl_sv_t *)dtl_hv_get_cstr(out_hv, "Seq"), &ok));
+    CuAssertTrue(tc, ok);
+    dtl_dec_ref(out);
+  }
+
+  apx_vm_delete(vm);
+  APX_PROGRAM_DELETE(pack_prog);
+  APX_PROGRAM_DELETE(unpack_prog);
+  apx_compiler_destroy(&compiler);
+  apx_node_delete(node);
+  apx_parser_destroy(&parser);
+  apx_istream_destroy(&stream);
+}
+
+static void test_apx_vm_roundtrip_fixed_array_of_records(CuTest *tc)
+{
+  const char *apx_text = "APX/1.3\n"
+                         "N\"WaypointNode\"\n"
+                         "T\"Coord2D_t\"{\"X\"s\"Y\"s}\n"
+                         "T\"WaypointList_t\"T[\"Coord2D_t\"][4]\n"
+                         "P\"Waypoints\"T[\"WaypointList_t\"]\n";
+  apx_parser_t parser;
+  apx_istream_t stream;
+  apx_compiler_t compiler;
+  apx_error_t error_code = APX_NO_ERROR;
+  apx_vm_t *vm = apx_vm_new();
+
+  apx_istream_create(&stream);
+  apx_parser_create(&parser, &stream);
+  CuAssertUIntEquals(tc, APX_NO_ERROR, apx_parser_parse_cstr(&parser, apx_text));
+  apx_node_t *node = apx_parser_take_last_node(&parser);
+  CuAssertPtrNotNull(tc, node);
+  apx_port_t *port = apx_node_get_provide_port(node, 0);
+  CuAssertPtrNotNull(tc, port);
+  apx_compiler_create(&compiler);
+  apx_program_t *pack_prog = apx_compiler_compile_port(&compiler, port, APX_PACK_PROGRAM, &error_code);
+  CuAssertIntEquals(tc, APX_NO_ERROR, error_code);
+  apx_program_t *unpack_prog = apx_compiler_compile_port(&compiler, port, APX_UNPACK_PROGRAM, &error_code);
+  CuAssertIntEquals(tc, APX_NO_ERROR, error_code);
+
+  int32_t const xs[4] = {-100, 0, 250, 32000};
+  int32_t const ys[4] = {100, -50, 500, -32000};
+  dtl_av_t *av = dtl_av_new();
+  for (int32_t i = 0; i < 4; i++)
+  {
+    dtl_hv_t *pt = dtl_hv_new();
+    dtl_hv_set_cstr(pt, "X", (dtl_dv_t *)dtl_sv_make_i32(xs[i]), false);
+    dtl_hv_set_cstr(pt, "Y", (dtl_dv_t *)dtl_sv_make_i32(ys[i]), false);
+    dtl_av_push(av, (dtl_dv_t *)pt, false);
+  }
+
+  uint8_t wire[16];
+  memset(wire, 0, sizeof(wire));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_select_program(vm, pack_prog));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_set_write_buffer(vm, wire, sizeof(wire)));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_pack_value(vm, (dtl_dv_t *)av));
+  dtl_dec_ref(av);
+
+  dtl_dv_t *out = NULL;
+  bool ok = false;
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_select_program(vm, unpack_prog));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_set_read_buffer(vm, wire, sizeof(wire)));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_unpack_value(vm, &out));
+  CuAssertPtrNotNull(tc, out);
+  CuAssertIntEquals(tc, DTL_DV_ARRAY, dtl_dv_type(out));
+  dtl_av_t *out_av = (dtl_av_t *)out;
+  CuAssertIntEquals(tc, 4, dtl_av_length(out_av));
+  for (int32_t i = 0; i < 4; i++)
+  {
+    dtl_hv_t *pt = (dtl_hv_t *)dtl_av_value(out_av, i);
+    CuAssertIntEquals(tc, xs[i], dtl_sv_to_i32((dtl_sv_t *)dtl_hv_get_cstr(pt, "X"), &ok));
+    CuAssertTrue(tc, ok);
+    CuAssertIntEquals(tc, ys[i], dtl_sv_to_i32((dtl_sv_t *)dtl_hv_get_cstr(pt, "Y"), &ok));
+    CuAssertTrue(tc, ok);
+  }
+  dtl_dec_ref(out);
+
+  apx_vm_delete(vm);
+  APX_PROGRAM_DELETE(pack_prog);
+  APX_PROGRAM_DELETE(unpack_prog);
   apx_compiler_destroy(&compiler);
   apx_node_delete(node);
   apx_parser_destroy(&parser);

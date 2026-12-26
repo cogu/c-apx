@@ -227,6 +227,15 @@ size_t apx_vm_serializer_bytes_written(apx_vm_serializer_t *self)
   return 0u;
 }
 
+bool apx_vm_serializer_is_empty_dynamic_array(apx_vm_serializer_t const *self)
+{
+  if ((self != NULL) && (self->state != NULL))
+  {
+    return (self->state->dynamic_size_type != APX_SIZE_TYPE_NONE) && (self->state->array_len == 0u);
+  }
+  return false;
+}
+
 apx_error_t apx_vm_serializer_set_value_dv(apx_vm_serializer_t *self, dtl_dv_t const *dv)
 {
   if (self != NULL)
@@ -1373,12 +1382,15 @@ static apx_error_t serializer_prepare_for_array(
         return APX_VALUE_LENGTH_ERROR;
       }
       self->state->dynamic_size_type = dynamic_size_type;
-      assert(self->state->element_size != 0);
-      self->buffer.padded_next =
-        self->buffer.next + length_size + ((size_t)self->state->max_array_len * self->state->element_size);
-      if (self->buffer.padded_next > self->buffer.end)
+      if (self->state->type_code != APX_TYPE_CODE_RECORD)
       {
-        return APX_BUFFER_BOUNDARY_ERROR;
+        assert(self->state->element_size != 0);
+        self->buffer.padded_next =
+          self->buffer.next + length_size + ((size_t)self->state->max_array_len * self->state->element_size);
+        if (self->buffer.padded_next > self->buffer.end)
+        {
+          return APX_BUFFER_BOUNDARY_ERROR;
+        }
       }
     }
     else

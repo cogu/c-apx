@@ -98,6 +98,7 @@ apx_vm_deserializer_t *apx_vm_deserializer_new(void);
 void apx_vm_deserializer_delete(apx_vm_deserializer_t *self);
 apx_error_t apx_vm_deserializer_set_read_buffer(apx_vm_deserializer_t *self, uint8_t const *data, size_t size);
 size_t apx_vm_deserializer_bytes_read(apx_vm_deserializer_t *self);
+bool apx_vm_deserializer_is_empty_dynamic_array(apx_vm_deserializer_t const *self);
 dtl_dv_type_id apx_vm_deserializer_value_type(apx_vm_deserializer_t *self);
 dtl_sv_t *apx_vm_deserializer_take_sv(apx_vm_deserializer_t *self);
 dtl_av_t *apx_vm_deserializer_take_av(apx_vm_deserializer_t *self);

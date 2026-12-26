@@ -46,6 +46,7 @@ static apx_error_t run_pack_record_end(apx_vm_t *self);
 static apx_error_t run_unpack_record_select(apx_vm_t *self);
 static apx_error_t run_unpack_record_end(apx_vm_t *self);
 static apx_error_t run_array_next(apx_vm_t *self);
+static apx_error_t skip_record_array_body(apx_vm_t *self);
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE VARIABLES
@@ -373,9 +374,16 @@ static apx_error_t run_pack_instruction(apx_vm_t *self)
     break;
   case APX_TYPE_CODE_RECORD:
     retval = apx_vm_serializer_pack_record(&self->serializer, operation.array_length, dynamic_size_type);
-    if (operation.array_length > 0u)
+    if ((retval == APX_NO_ERROR) && (operation.array_length > 0u))
     {
-      apx_program_decoder_save_program_position(&self->decoder);
+      if (apx_vm_serializer_is_empty_dynamic_array(&self->serializer))
+      {
+        retval = skip_record_array_body(self);
+      }
+      else
+      {
+        apx_program_decoder_save_program_position(&self->decoder);
+      }
     }
     break;
   }
@@ -432,9 +440,16 @@ static apx_error_t run_unpack_instruction(apx_vm_t *self)
     break;
   case APX_TYPE_CODE_RECORD:
     retval = apx_vm_deserializer_unpack_record(&self->deserializer, operation.array_length, dynamic_size_type);
-    if (operation.array_length > 0u)
+    if ((retval == APX_NO_ERROR) && (operation.array_length > 0u))
     {
-      apx_program_decoder_save_program_position(&self->decoder);
+      if (apx_vm_deserializer_is_empty_dynamic_array(&self->deserializer))
+      {
+        retval = skip_record_array_body(self);
+      }
+      else
+      {
+        apx_program_decoder_save_program_position(&self->decoder);
+      }
     }
     break;
   }
@@ -540,6 +555,38 @@ static apx_error_t run_array_next(apx_vm_t *self)
       apx_program_decoder_recall_program_position(&self->decoder);
     }
     else
+    {
+      return APX_INVALID_INSTRUCTION_ERROR;
+    }
+  }
+  return APX_NO_ERROR;
+}
+
+static apx_error_t skip_record_array_body(apx_vm_t *self)
+{
+  uint32_t depth = 1u;
+  while (depth > 0u)
+  {
+    apx_operation_type_t op_type = APX_OPERATION_TYPE_PROGRAM_END;
+    apx_error_t result = apx_program_decoder_parse_next_operation(&self->decoder, &op_type);
+    if (result != APX_NO_ERROR)
+    {
+      return result;
+    }
+    if ((op_type == APX_OPERATION_TYPE_PACK) || (op_type == APX_OPERATION_TYPE_UNPACK))
+    {
+      apx_pack_unpack_operation_info_t info;
+      apx_program_decoder_get_pack_unpack_info(&self->decoder, &info);
+      if ((info.type_code == APX_TYPE_CODE_RECORD) && (info.array_length > 0u))
+      {
+        depth++;
+      }
+    }
+    else if (op_type == APX_OPERATION_TYPE_ARRAY_NEXT)
+    {
+      depth--;
+    }
+    else if (op_type == APX_OPERATION_TYPE_PROGRAM_END)
     {
       return APX_INVALID_INSTRUCTION_ERROR;
     }

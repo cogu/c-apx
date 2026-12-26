@@ -107,6 +107,7 @@ void apx_vm_serializer_delete(apx_vm_serializer_t *self);
 void apx_vm_serializer_reset(apx_vm_serializer_t *self);
 apx_error_t apx_vm_serializer_set_write_buffer(apx_vm_serializer_t *self, uint8_t *data, size_t size);
 size_t apx_vm_serializer_bytes_written(apx_vm_serializer_t *self);
+bool apx_vm_serializer_is_empty_dynamic_array(apx_vm_serializer_t const *self);
 apx_error_t apx_vm_serializer_set_value_dv(apx_vm_serializer_t *self, dtl_dv_t const *dv);
 apx_error_t apx_vm_serializer_set_value_sv(apx_vm_serializer_t *self, dtl_sv_t const *sv);
 apx_error_t apx_vm_serializer_set_value_av(apx_vm_serializer_t *self, dtl_av_t const *av);

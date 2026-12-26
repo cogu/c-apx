@@ -733,6 +733,7 @@ apx_error_t apx_client_write_port_data(apx_client_t *self, apx_port_instance_t *
       write_buffer = &stack_buffer[0];
     }
     assert(write_buffer != NULL);
+    memset(write_buffer, 0, data_size);
     MUTEX_LOCK(self->lock);
     if (self->vm == NULL)
     {

@@ -167,6 +167,15 @@ size_t apx_vm_deserializer_bytes_read(apx_vm_deserializer_t *self)
   return 0u;
 }
 
+bool apx_vm_deserializer_is_empty_dynamic_array(apx_vm_deserializer_t const *self)
+{
+  if ((self != NULL) && (self->state != NULL))
+  {
+    return (self->state->dynamic_size_type != APX_SIZE_TYPE_NONE) && (self->state->array_len == 0u);
+  }
+  return false;
+}
+
 dtl_dv_type_id apx_vm_deserializer_value_type(apx_vm_deserializer_t *self)
 {
   if (self != NULL)
@@ -1379,7 +1388,27 @@ apx_error_t deserializer_unpack_value(
     {
       if (self->state->dynamic_size_type != APX_SIZE_TYPE_NONE)
       {
-        return APX_INVALID_ARGUMENT_ERROR;
+        if (state_is_char_type(self->state))
+        {
+          retval = deserializer_unpack_string(self);
+        }
+        else if (state_is_byte_type(self->state))
+        {
+          retval = state_init_scalar_value(self->state);
+          if (retval == APX_NO_ERROR)
+          {
+            uint8_t const dummy = 0u;
+            dtl_sv_set_bytearray_raw(self->state->value.sv, &dummy, 0u);
+          }
+        }
+        else if (state_is_num_or_bool_type(self->state) || state_is_record_type(self->state))
+        {
+          retval = state_init_array_value(self->state);
+        }
+        else
+        {
+          retval = APX_NOT_IMPLEMENTED_ERROR;
+        }
       }
       else
       {
@@ -1452,8 +1481,12 @@ static apx_error_t deserializer_prepare_for_array(
       {
         return APX_VALUE_LENGTH_ERROR;
       }
-      assert(self->state->element_size != 0);
-      self->buffer.padded_next = self->buffer.next + (((size_t)self->state->max_array_len) * self->state->element_size);
+      if (self->state->type_code != APX_TYPE_CODE_RECORD)
+      {
+        assert(self->state->element_size != 0);
+        self->buffer.padded_next =
+          self->buffer.next + (((size_t)self->state->max_array_len) * self->state->element_size);
+      }
     }
     else
     {
