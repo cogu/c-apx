@@ -1,3 +1,4 @@
 add_subdirectory(simple_client)
 add_subdirectory(reference_nodes)
 add_subdirectory(dynamic_bytes)
+add_subdirectory(one_way_polled)

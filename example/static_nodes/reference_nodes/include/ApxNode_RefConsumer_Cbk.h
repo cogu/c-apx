@@ -48,6 +48,9 @@ void RefConsumer_WheelSpeeds_Cbk(WheelSpeedElem_t const *val);
 void RefConsumer_SampleHistory_Cbk(SampleHistory_t const *val);
 void RefConsumer_DiagEvent_Cbk(DiagEvent_t const *val);
 void RefConsumer_VehiclePosition_Cbk(VehiclePosition_t const *val);
+void RefConsumer_SensorFrame_Cbk(SensorFrame_t const *val);
+void RefConsumer_Waypoints_Cbk(Coord2D_t const *val);
+void RefConsumer_DiagLog_Cbk(DiagLog_t const *val);
 
 void RefConsumer_RequirePortConnectionCount_Cbk(apx_port_id_t port_id, apx_port_count_t count);
 void RefConsumer_ConsumerAck_ConnectionCount_Cbk(apx_port_count_t count);

@@ -324,7 +324,7 @@ void RefConsumer_DiagEvent_Cbk(DiagEvent_t const *val)
 
   MUTEX_LOCK(m_ctx.lock);
   m_ctx.diag_events_received += 1u;
-  uint32_t const ack = 20u * m_ctx.diag_events_received;
+  uint32_t const ack = 23u * m_ctx.diag_events_received;
   MUTEX_UNLOCK(m_ctx.lock);
 
   (void)ApxNode_Write_RefConsumer_ConsumerAck(ack);
@@ -336,6 +336,42 @@ void RefConsumer_VehiclePosition_Cbk(VehiclePosition_t const *val)
     return;
   printf("[RefConsumer] VehiclePosition = {Coord={X=%d, Y=%d}, Heading=%u}\n", (int)val->Coord.X, (int)val->Coord.Y,
     (unsigned int)val->Heading);
+}
+
+void RefConsumer_SensorFrame_Cbk(SensorFrame_t const *val)
+{
+  if (ApxNode_GetRequirePortConnectionCount_RefConsumer(APX_REFCONSUMER_REQUIRE_PORT_SENSORFRAME) == 0u)
+    return;
+  printf("[RefConsumer] SensorFrame = {Header=%02X%02X%02X%02X, Readings=[%d,%d,%d], Payload(len=%u)=",
+    (unsigned int)val->Header[0], (unsigned int)val->Header[1], (unsigned int)val->Header[2],
+    (unsigned int)val->Header[3], (int)val->Readings[0], (int)val->Readings[1], (int)val->Readings[2],
+    (unsigned int)val->Payload.length);
+  for (uint8_t i = 0u; i < val->Payload.length; ++i)
+  {
+    printf("%02X", (unsigned int)val->Payload.data[i]);
+  }
+  printf(", Seq=%u}\n", (unsigned int)val->Seq);
+}
+
+void RefConsumer_Waypoints_Cbk(Coord2D_t const *val)
+{
+  if (ApxNode_GetRequirePortConnectionCount_RefConsumer(APX_REFCONSUMER_REQUIRE_PORT_WAYPOINTS) == 0u)
+    return;
+  printf("[RefConsumer] Waypoints = [(%d,%d), (%d,%d), (%d,%d), (%d,%d)]\n", (int)val[0].X, (int)val[0].Y,
+    (int)val[1].X, (int)val[1].Y, (int)val[2].X, (int)val[2].Y, (int)val[3].X, (int)val[3].Y);
+}
+
+void RefConsumer_DiagLog_Cbk(DiagLog_t const *val)
+{
+  if (ApxNode_GetRequirePortConnectionCount_RefConsumer(APX_REFCONSUMER_REQUIRE_PORT_DIAGLOG) == 0u)
+    return;
+  printf("[RefConsumer] DiagLog(len=%u) =", (unsigned int)val->length);
+  for (uint8_t i = 0u; i < val->length; ++i)
+  {
+    printf(" {%u,%s,%u,%s}", (unsigned int)val->elements[i].Code, val->elements[i].Label,
+      (unsigned int)val->elements[i].Severity, val->elements[i].Active ? "true" : "false");
+  }
+  printf("\n");
 }
 
 void RefConsumer_RequirePortConnectionCount_Cbk(apx_port_id_t port_id, apx_port_count_t count)

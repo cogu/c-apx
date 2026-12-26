@@ -268,17 +268,17 @@ def test_static_to_static_signed_compressed_and_level2_cache(
         )
 
         provider1 = _spawn_process([static_ref_provider_bin, "-c", unix_sock, "--wait-ack"], dummy_def)
-        assert provider1.wait_for_output("[RefProvider] Published 20 signals", timeout=5.0), (
+        assert provider1.wait_for_output("[RefProvider] Published 23 signals", timeout=5.0), (
             provider1.output + "\n" + provider1.stderr
         )
-        assert provider1.wait_for_output("[RefProvider] ConsumerAck = 20", timeout=5.0), (
+        assert provider1.wait_for_output("[RefProvider] ConsumerAck = 23", timeout=5.0), (
             provider1.output + "\n" + provider1.stderr
         )
         provider1.process.wait(timeout=3.0)
         assert provider1.process.returncode == 0, provider1.stderr
         provider1 = None
 
-        # Verify all 18 callback ports + 2 polled ports on RefConsumer
+        # Verify all 21 callback ports + 2 polled ports on RefConsumer
         expected_lines = [
             "[RefConsumer] AmbientTemp = -15",
             "[RefConsumer] GearMode = 3",
@@ -300,6 +300,9 @@ def test_static_to_static_signed_compressed_and_level2_cache(
             "[RefConsumer] SampleHistory(len=3) = -250 0 475",
             "[RefConsumer] DiagEvent = {Code=4201, Label=OK-å, Severity=2, Active=true}",
             "[RefConsumer] VehiclePosition = {Coord={X=-420, Y=315}, Heading=2745}",
+            "[RefConsumer] SensorFrame = {Header=AABBCCDD, Readings=[-125,0,375], Payload(len=3)=010203, Seq=77}",
+            "[RefConsumer] Waypoints = [(-100,100), (0,-50), (250,500), (1000,-1000)]",
+            "[RefConsumer] DiagLog(len=2) = {1001,OK,1,false} {2002,ERR-ö,3,true}",
         ]
         for expected in expected_lines:
             assert consumer.wait_for_output(expected, timeout=3.0), (
@@ -313,8 +316,8 @@ def test_static_to_static_signed_compressed_and_level2_cache(
         assert len(apxc_cached) == 2, apxc_cached
 
         # 3. Warm Level 2 (.apxc) cache hit with signature verification: reconnect RefProvider
-        provider2 = _spawn_process([static_ref_provider_bin, "-c", unix_sock, "--expect-ack", "40"], dummy_def)
-        assert provider2.wait_for_output("[RefProvider] ConsumerAck = 40", timeout=5.0), (
+        provider2 = _spawn_process([static_ref_provider_bin, "-c", unix_sock, "--expect-ack", "46"], dummy_def)
+        assert provider2.wait_for_output("[RefProvider] ConsumerAck = 46", timeout=5.0), (
             provider2.output + "\n" + provider2.stderr
         )
         provider2.process.wait(timeout=3.0)
@@ -366,6 +369,8 @@ def test_static_and_dynamic_bidirectional_complex_types(
         'T"DiagEvent_t"{"Code"S(0,9999)"Label"A[8*]"Severity"C(0,3)"Active"b}\n'
         'T"Coord2D_t"{"X"s(-1000,1000)"Y"s(-1000,1000)}\n'
         'T"VehiclePosition_t"{"Coord"T["Coord2D_t"]"Heading"S(0,3599)}\n'
+        'T"WaypointList_t"T["Coord2D_t"][4]\n'
+        'T"DiagLog_t"T["DiagEvent_t"][4*]\n'
     )
 
     dyn_observer_def = tmp_path / "DynObserver.apx"
@@ -387,7 +392,9 @@ def test_static_and_dynamic_bidirectional_complex_types(
         'R"WheelSpeeds"T["WheelSpeeds_t"]:={0,0,0,0}\n'
         'R"SampleHistory"T["SampleHistory_t"]:={}\n'
         'R"DiagEvent"T["DiagEvent_t"]:={0,"",0,0}\n'
-        'R"VehiclePosition"T["VehiclePosition_t"]:={{0,0},0}\n',
+        'R"VehiclePosition"T["VehiclePosition_t"]:={{0,0},0}\n'
+        'R"Waypoints"T["WaypointList_t"]:={{0,0},{0,0},{0,0},{0,0}}\n'
+        'R"DiagLog"T["DiagLog_t"]:={}\n',
         encoding="utf-8",
     )
 
@@ -402,6 +409,8 @@ def test_static_and_dynamic_bidirectional_complex_types(
         'P"SampleHistory"T["SampleHistory_t"]:={}\n'
         'P"DiagEvent"T["DiagEvent_t"]:={0,"",0,0}\n'
         'P"VehiclePosition"T["VehiclePosition_t"]:={{0,0},0}\n'
+        'P"Waypoints"T["WaypointList_t"]:={{0,0},{0,0},{0,0},{0,0}}\n'
+        'P"DiagLog"T["DiagLog_t"]:={}\n'
         'R"ConsumerAck"L:=0\n',
         encoding="utf-8",
     )
@@ -428,13 +437,15 @@ def test_static_and_dynamic_bidirectional_complex_types(
             '"Code": 4201',
             '"Label": "OK-å"',
             '"Heading": 2745',
+            '"X": 1000',
+            '"Label": "ERR-ö"',
         ):
             assert dyn_obs.wait_for_output(expected, timeout=4.0), (
                 f"Dynamic observer missed {expected}:\n{dyn_obs.output}"
             )
 
-        apx_control.set_signal("ConsumerAck", 20, connect_path=obs_bind)
-        assert provider.wait_for_output("[RefProvider] ConsumerAck = 20", timeout=3.0), provider.output
+        apx_control.set_signal("ConsumerAck", 23, connect_path=obs_bind)
+        assert provider.wait_for_output("[RefProvider] ConsumerAck = 23", timeout=3.0), provider.output
         provider.process.wait(timeout=3.0)
         assert provider.process.returncode == 0
     finally:
@@ -455,6 +466,16 @@ def test_static_and_dynamic_bidirectional_complex_types(
             "StatusText": "Göteborg!",
             "SampleHistory": [-100, 250],
             "VehiclePosition": {"Coord": {"X": 125, "Y": -640}, "Heading": 1800},
+            "Waypoints": [
+                {"X": 10, "Y": -20},
+                {"X": 30, "Y": -40},
+                {"X": 50, "Y": -60},
+                {"X": 70, "Y": -80},
+            ],
+            "DiagLog": [
+                {"Code": 321, "Label": "A", "Severity": 0, "Active": True},
+                {"Code": 654, "Label": "BC", "Severity": 2, "Active": False},
+            ],
             "DiagEvent": {"Code": 1234, "Label": "Hi", "Severity": 1, "Active": True},
         }
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
@@ -468,12 +489,14 @@ def test_static_and_dynamic_bidirectional_complex_types(
             "[RefConsumer] StatusText = Göteborg!",
             "[RefConsumer] SampleHistory(len=2) = -100 250",
             "[RefConsumer] VehiclePosition = {Coord={X=125, Y=-640}, Heading=1800}",
+            "[RefConsumer] Waypoints = [(10,-20), (30,-40), (50,-60), (70,-80)]",
+            "[RefConsumer] DiagLog(len=2) = {321,A,0,true} {654,BC,2,false}",
             "[RefConsumer] DiagEvent = {Code=1234, Label=Hi, Severity=1, Active=true}",
         ):
             assert static_cons.wait_for_output(expected, timeout=4.0), (
                 f"Static consumer missed {expected}:\n{static_cons.output}"
             )
-        assert dyn_snd.wait_for_output('"ConsumerAck": 20', timeout=3.0), dyn_snd.output
+        assert dyn_snd.wait_for_output('"ConsumerAck": 23', timeout=3.0), dyn_snd.output
     finally:
         static_cons.stop()
         dyn_snd.stop()
@@ -572,3 +595,47 @@ def test_static_dyn_bytes_prefix_widths(
     # 4-byte LE prefix (LargeRsp @ 4226): 66000 = 0x000101D0 -> [D0 01 01 00] + [DE 5A..5A AD]
     assert buf[4226:4231] == bytes([0xD0, 0x01, 0x01, 0x00, 0xDE])
     assert buf[4226 + 4 + 65999] == 0xAD
+
+
+def test_static_one_way_polled_nodes(
+    apx_server: ApxServerInstance,
+    static_temp_sensor_bin: str,
+    static_temp_display_bin: str,
+):
+    """
+    Verify one-directional, purely polled (handlers == NULL) static nodes end-to-end:
+      - static-temp-sensor (provide-only: num_provide_ports == 1, num_require_ports == 0)
+      - static-temp-display (require-only: num_provide_ports == 0, num_require_ports == 1)
+    """
+    repo_root = Path(__file__).resolve().parent.parent
+    sensor_def = repo_root / "example" / "static_nodes" / "one_way_polled" / "TempSensor.apx"
+    display_def = repo_root / "example" / "static_nodes" / "one_way_polled" / "TempDisplay.apx"
+
+    sensor = None
+    display = None
+    try:
+        display = _spawn_process(
+            [static_temp_display_bin, "-c", apx_server.socket_path, "--expect", "-125"], display_def
+        )
+        assert display.wait_for_output("[TempDisplay] Connected to APX server", timeout=3.0), (
+            display.output + "\n" + display.stderr
+        )
+
+        sensor = _spawn_process([static_temp_sensor_bin, "-c", apx_server.socket_path, "--value", "-125"], sensor_def)
+        assert sensor.wait_for_output("[TempSensor] Published Temperature = -125", timeout=3.0), (
+            sensor.output + "\n" + sensor.stderr
+        )
+
+        assert display.wait_for_output("[TempDisplay] Temperature = -125", timeout=3.0), (
+            display.output + "\n" + display.stderr
+        )
+        display.process.wait(timeout=3.0)
+        assert display.process.returncode == 0, display.stderr
+        display = None
+    finally:
+        if display is not None:
+            display.stop()
+        if sensor is not None:
+            sensor.stop()
+
+    assert sensor.process.returncode == 0, sensor.stderr

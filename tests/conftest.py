@@ -350,6 +350,20 @@ def static_dyn_bytes_bin() -> str:
 
 
 @pytest.fixture(scope="session")
+def static_temp_sensor_bin() -> str:
+    """Finds the static-temp-sensor example executable from environment or build directories."""
+    return _find_binary("APX_STATIC_TEMP_SENSOR_BIN", "static-temp-sensor", subdir="example/static_nodes/one_way_polled")
+
+
+@pytest.fixture(scope="session")
+def static_temp_display_bin() -> str:
+    """Finds the static-temp-display example executable from environment or build directories."""
+    return _find_binary(
+        "APX_STATIC_TEMP_DISPLAY_BIN", "static-temp-display", subdir="example/static_nodes/one_way_polled"
+    )
+
+
+@pytest.fixture(scope="session")
 def apxmon_bin(apx_mon_bin: str) -> str:
     """Backward compatibility alias for apx_mon_bin."""
     return apx_mon_bin

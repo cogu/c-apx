@@ -30,10 +30,10 @@
 // PRIVATE CONSTANTS AND DATA TYPES
 //////////////////////////////////////////////////////////////////////////////
 #define APX_OUT_PORT_DATA_LEN 4u
-#define APX_IN_PORT_DATA_LEN 133u
+#define APX_IN_PORT_DATA_LEN 222u
 
 #define APX_NUM_PROVIDE_PORTS 1u
-#define APX_NUM_REQUIRE_PORTS 20u
+#define APX_NUM_REQUIRE_PORTS 23u
 
 #define APX_TX_OFFSET_CONSUMERACK 0u
 #define APX_TX_LEN_CONSUMERACK 4u
@@ -98,8 +98,20 @@
 #define APX_RX_OFFSET_VEHICLEPOSITION 127u
 #define APX_RX_LEN_VEHICLEPOSITION 6u
 
+#define APX_RX_OFFSET_SENSORFRAME 133u
+#define APX_RX_LEN_SENSORFRAME 20u
+
+#define APX_RX_OFFSET_WAYPOINTS 153u
+#define APX_RX_LEN_WAYPOINTS 16u
+
+#define APX_RX_OFFSET_DIAGLOG 169u
+#define APX_RX_LEN_DIAGLOG 53u
+
+#define APX_WIRE_SIZE_PAYLOADBLOB_T 9u
+#define APX_WIRE_SIZE_DIAGEVENT_T 13u
 #define APX_WIRE_SIZE_COORD2D_T 4u
 #define APX_WIRE_SIZE_VEHICLEPOSITION_T 6u
+#define APX_WIRE_SIZE_SENSORFRAME_T 20u
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTION PROTOTYPES
@@ -115,6 +127,7 @@ static apx_error_t unpack_TimestampNs(uint8_t const *buf, apx_size_t size, Times
 static apx_error_t unpack_FaultActive(uint8_t const *buf, apx_size_t size, FaultActive_t *val);
 static apx_error_t unpack_ControlByte(uint8_t const *buf, apx_size_t size, ControlByte_t *val);
 static apx_error_t unpack_CanFrameIdBytes(uint8_t const *buf, apx_size_t size, uint8_t *val);
+static apx_error_t unpack_PayloadBlob_t(uint8_t const *buf, apx_size_t size, PayloadBlob_t *val);
 static apx_error_t unpack_PayloadBlob(uint8_t const *buf, apx_size_t size, PayloadBlob_t *val);
 static apx_error_t unpack_VinPrefix(uint8_t const *buf, apx_size_t size, char *val);
 static apx_error_t unpack_StationName(uint8_t const *buf, apx_size_t size, char *val);
@@ -122,10 +135,15 @@ static apx_error_t unpack_DriverTag(uint8_t const *buf, apx_size_t size, char *v
 static apx_error_t unpack_StatusText(uint8_t const *buf, apx_size_t size, char *val);
 static apx_error_t unpack_WheelSpeeds(uint8_t const *buf, apx_size_t size, WheelSpeedElem_t *val);
 static apx_error_t unpack_SampleHistory(uint8_t const *buf, apx_size_t size, SampleHistory_t *val);
+static apx_error_t unpack_DiagEvent_t(uint8_t const *buf, apx_size_t size, DiagEvent_t *val);
 static apx_error_t unpack_DiagEvent(uint8_t const *buf, apx_size_t size, DiagEvent_t *val);
 static apx_error_t unpack_Coord2D_t(uint8_t const *buf, apx_size_t size, Coord2D_t *val);
 static apx_error_t unpack_VehiclePosition_t(uint8_t const *buf, apx_size_t size, VehiclePosition_t *val);
 static apx_error_t unpack_VehiclePosition(uint8_t const *buf, apx_size_t size, VehiclePosition_t *val);
+static apx_error_t unpack_SensorFrame_t(uint8_t const *buf, apx_size_t size, SensorFrame_t *val);
+static apx_error_t unpack_SensorFrame(uint8_t const *buf, apx_size_t size, SensorFrame_t *val);
+static apx_error_t unpack_Waypoints(uint8_t const *buf, apx_size_t size, Coord2D_t *val);
+static apx_error_t unpack_DiagLog(uint8_t const *buf, apx_size_t size, DiagLog_t *val);
 
 static void on_require_port_AmbientTemp_written(void *arg, uint8_t const *data, apx_size_t size);
 static void on_require_port_GearMode_written(void *arg, uint8_t const *data, apx_size_t size);
@@ -145,6 +163,9 @@ static void on_require_port_WheelSpeeds_written(void *arg, uint8_t const *data, 
 static void on_require_port_SampleHistory_written(void *arg, uint8_t const *data, apx_size_t size);
 static void on_require_port_DiagEvent_written(void *arg, uint8_t const *data, apx_size_t size);
 static void on_require_port_VehiclePosition_written(void *arg, uint8_t const *data, apx_size_t size);
+static void on_require_port_SensorFrame_written(void *arg, uint8_t const *data, apx_size_t size);
+static void on_require_port_Waypoints_written(void *arg, uint8_t const *data, apx_size_t size);
+static void on_require_port_DiagLog_written(void *arg, uint8_t const *data, apx_size_t size);
 
 static void on_provide_port_count_written(void *arg, apx_port_id_t first_port_id, apx_size_t num_ports);
 static void on_require_port_count_written(void *arg, apx_port_id_t first_port_id, apx_size_t num_ports);
@@ -176,6 +197,9 @@ static char const m_definition_text[] =
   "T\"DiagEvent_t\"{\"Code\"S(0,9999)\"Label\"A[8*]\"Severity\"C(0,3)\"Active\"b}\n"
   "T\"Coord2D_t\"{\"X\"s(-1000,1000)\"Y\"s(-1000,1000)}\n"
   "T\"VehiclePosition_t\"{\"Coord\"T[\"Coord2D_t\"]\"Heading\"S(0,3599)}\n"
+  "T\"SensorFrame_t\"{\"Header\"B[4]\"Readings\"s(-500,500)[3]\"Payload\"T[\"PayloadBlob_t\"]\"Seq\"C}\n"
+  "T\"WaypointList_t\"T[\"Coord2D_t\"][4]\n"
+  "T\"DiagLog_t\"T[\"DiagEvent_t\"][4*]\n"
   "P\"ConsumerAck\"L:=0\n"
   "R\"AmbientTemp\"T[\"AmbientTemp_t\"]:=20\n"
   "R\"GearMode\"T[\"GearMode_t\"]:=0\n"
@@ -196,7 +220,10 @@ static char const m_definition_text[] =
   "R\"WheelSpeeds\"T[\"WheelSpeeds_t\"]:={0,0,0,0}\n"
   "R\"SampleHistory\"T[\"SampleHistory_t\"]:={}\n"
   "R\"DiagEvent\"T[\"DiagEvent_t\"]:={0,\"\",0,0}\n"
-  "R\"VehiclePosition\"T[\"VehiclePosition_t\"]:={{0,0},0}\n";
+  "R\"VehiclePosition\"T[\"VehiclePosition_t\"]:={{0,0},0}\n"
+  "R\"SensorFrame\"T[\"SensorFrame_t\"]\n"
+  "R\"Waypoints\"T[\"WaypointList_t\"]:={{0,0},{0,0},{0,0},{0,0}}\n"
+  "R\"DiagLog\"T[\"DiagLog_t\"]:={}\n";
 
 static uint8_t const m_provide_init_data[APX_OUT_PORT_DATA_LEN] = {
   0x00u, 0x00u, 0x00u, 0x00u, // ConsumerAck := 0
@@ -226,9 +253,17 @@ static uint8_t const m_require_init_data[APX_IN_PORT_DATA_LEN] = {
   0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
   0x00u, // [114..126] DiagEvent := {0,"",0,0}
   0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, // [127..132] VehiclePosition := {{0,0},0}
+  0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+  0x00u, 0x00u, 0x00u, // [133..152] SensorFrame (20 bytes zero-init)
+  0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+  0x00u, // [153..168] Waypoints := {{0,0},{0,0},{0,0},{0,0}}
+  0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+  0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+  0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+  0x00u, 0x00u // [169..221] DiagLog := {}
 };
 
-// Contiguous ROM partition boundaries (20 require ports + end sentinel = 21 entries)
+// Contiguous ROM partition boundaries (23 require ports + end sentinel = 24 entries)
 static uint16_t const m_require_port_offsets[APX_NUM_REQUIRE_PORTS + 1u] = {
   APX_RX_OFFSET_AMBIENTTEMP, // 0
   APX_RX_OFFSET_GEARMODE, // 1
@@ -250,7 +285,10 @@ static uint16_t const m_require_port_offsets[APX_NUM_REQUIRE_PORTS + 1u] = {
   APX_RX_OFFSET_SAMPLEHISTORY, // 101
   APX_RX_OFFSET_DIAGEVENT, // 114
   APX_RX_OFFSET_VEHICLEPOSITION, // 127
-  APX_IN_PORT_DATA_LEN, // 133
+  APX_RX_OFFSET_SENSORFRAME, // 133
+  APX_RX_OFFSET_WAYPOINTS, // 153
+  APX_RX_OFFSET_DIAGLOG, // 169
+  APX_IN_PORT_DATA_LEN, // 222
 };
 
 // Per-port dispatch table (ports 5 and 10 are NULL / polled)
@@ -275,6 +313,9 @@ static apx_static_require_port_dispatch_func_t *const m_require_port_dispatch[AP
   on_require_port_SampleHistory_written, // 17
   on_require_port_DiagEvent_written, // 18
   on_require_port_VehiclePosition_written, // 19
+  on_require_port_SensorFrame_written, // 20
+  on_require_port_Waypoints_written, // 21
+  on_require_port_DiagLog_written, // 22
 };
 
 static apx_static_node_desc_t const m_node_desc = {
@@ -287,13 +328,13 @@ static apx_static_node_desc_t const m_node_desc = {
   0u,
   0u,
   true,
-  {0x94u, 0x24u, 0x18u, 0x72u, 0xBEu, 0xFEu, 0xAFu, 0x7Eu, 0x69u, 0x54u, 0x28u, 0xD0u, 0x3Au, 0x40u, 0x11u, 0xF8u,
-    0x91u, 0x69u, 0x22u, 0xBEu, 0xC3u, 0x92u, 0x76u, 0x8Bu, 0xE2u, 0xACu, 0x86u, 0x99u, 0x5Fu, 0x1Fu, 0x8Fu, 0xE9u},
+  {0x80u, 0x04u, 0xF1u, 0xB2u, 0x13u, 0x9Cu, 0x1Eu, 0x1Cu, 0x29u, 0x3Du, 0x25u, 0x53u, 0xF4u, 0xAFu, 0xD3u, 0x8Cu,
+    0x75u, 0x6Cu, 0xA7u, 0x07u, 0x8Du, 0xC2u, 0x23u, 0xFDu, 0xE4u, 0xAFu, 0x1Bu, 0xBAu, 0x56u, 0x9Bu, 0xFCu, 0xBBu},
   RMF_SIGNATURE_TYPE_ECDSA_P256,
-  {0x35u, 0x7Bu, 0x15u, 0xCEu, 0x7Fu, 0x83u, 0x2Fu, 0x52u, 0xC5u, 0xF1u, 0x76u, 0xE7u, 0xE8u, 0xDBu, 0x2Eu, 0xF6u,
-    0x3Du, 0x28u, 0x0Fu, 0x47u, 0x49u, 0x2Eu, 0x2Fu, 0x8Cu, 0xD6u, 0xADu, 0x26u, 0xC9u, 0xF0u, 0x2Eu, 0x1Au, 0x7Bu,
-    0x0Cu, 0xAFu, 0xF0u, 0xD7u, 0xEFu, 0xBDu, 0xE7u, 0x8Fu, 0x47u, 0x65u, 0x43u, 0xB4u, 0xA0u, 0xE4u, 0xC0u, 0x6Bu,
-    0xDDu, 0xE8u, 0xA8u, 0x13u, 0x52u, 0xEBu, 0xAFu, 0x97u, 0x32u, 0x01u, 0xE8u, 0xF2u, 0x83u, 0x51u, 0x99u, 0x39u},
+  {0x21u, 0xDEu, 0xF4u, 0x72u, 0xC5u, 0xFEu, 0x93u, 0x5Du, 0x91u, 0xB1u, 0x80u, 0x06u, 0xD5u, 0x19u, 0x54u, 0x22u,
+    0x21u, 0x82u, 0x10u, 0xD1u, 0x0Eu, 0x5Cu, 0x8Au, 0x84u, 0x68u, 0x58u, 0x73u, 0xCBu, 0xEAu, 0xEDu, 0x34u, 0x28u,
+    0x17u, 0x88u, 0x57u, 0x16u, 0x44u, 0xEFu, 0x34u, 0x3Fu, 0xA3u, 0x4Bu, 0xDBu, 0x8Eu, 0xFDu, 0x08u, 0x8Bu, 0x22u,
+    0x41u, 0x56u, 0x45u, 0x67u, 0x2Bu, 0x40u, 0x78u, 0x4Au, 0xEFu, 0x6Au, 0x97u, 0xA0u, 0x04u, 0xA7u, 0xDEu, 0x88u},
   APX_NUM_PROVIDE_PORTS,
   &m_provide_init_data[0],
   APX_OUT_PORT_DATA_LEN,
@@ -433,6 +474,10 @@ DEFINE_STATIC_READ_PORT(
 DEFINE_STATIC_READ_PORT(DiagEvent, DiagEvent_t, APX_RX_OFFSET_DIAGEVENT, APX_RX_LEN_DIAGEVENT, unpack_DiagEvent)
 DEFINE_STATIC_READ_PORT(
   VehiclePosition, VehiclePosition_t, APX_RX_OFFSET_VEHICLEPOSITION, APX_RX_LEN_VEHICLEPOSITION, unpack_VehiclePosition)
+DEFINE_STATIC_READ_PORT(
+  SensorFrame, SensorFrame_t, APX_RX_OFFSET_SENSORFRAME, APX_RX_LEN_SENSORFRAME, unpack_SensorFrame)
+DEFINE_STATIC_READ_PORT(Waypoints, Coord2D_t, APX_RX_OFFSET_WAYPOINTS, APX_RX_LEN_WAYPOINTS, unpack_Waypoints)
+DEFINE_STATIC_READ_PORT(DiagLog, DiagLog_t, APX_RX_OFFSET_DIAGLOG, APX_RX_LEN_DIAGLOG, unpack_DiagLog)
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTIONS
@@ -581,9 +626,9 @@ static apx_error_t unpack_CanFrameIdBytes(uint8_t const *buf, apx_size_t size, u
   return APX_NO_ERROR;
 }
 
-static apx_error_t unpack_PayloadBlob(uint8_t const *buf, apx_size_t size, PayloadBlob_t *val)
+static apx_error_t unpack_PayloadBlob_t(uint8_t const *buf, apx_size_t size, PayloadBlob_t *val)
 {
-  if ((buf == NULL) || (val == NULL) || (size < APX_RX_LEN_PAYLOADBLOB))
+  if ((buf == NULL) || (val == NULL) || (size < APX_WIRE_SIZE_PAYLOADBLOB_T))
   {
     return APX_INVALID_ARGUMENT_ERROR;
   }
@@ -592,13 +637,20 @@ static apx_error_t unpack_PayloadBlob(uint8_t const *buf, apx_size_t size, Paylo
   {
     return APX_VALUE_LENGTH_ERROR;
   }
-  memset(val, 0, sizeof(*val));
-  val->length = len;
+  PayloadBlob_t tmp;
+  memset(&tmp, 0, sizeof(tmp));
+  tmp.length = len;
   if (len > 0u)
   {
-    memcpy(&val->data[0], &buf[1], len);
+    memcpy(&tmp.data[0], &buf[1], len);
   }
+  *val = tmp;
   return APX_NO_ERROR;
+}
+
+static apx_error_t unpack_PayloadBlob(uint8_t const *buf, apx_size_t size, PayloadBlob_t *val)
+{
+  return unpack_PayloadBlob_t(buf, size, val);
 }
 
 static apx_error_t unpack_VinPrefix(uint8_t const *buf, apx_size_t size, char *val)
@@ -722,9 +774,9 @@ static apx_error_t unpack_SampleHistory(uint8_t const *buf, apx_size_t size, Sam
   return APX_NO_ERROR;
 }
 
-static apx_error_t unpack_DiagEvent(uint8_t const *buf, apx_size_t size, DiagEvent_t *val)
+static apx_error_t unpack_DiagEvent_t(uint8_t const *buf, apx_size_t size, DiagEvent_t *val)
 {
-  if ((buf == NULL) || (val == NULL) || (size < APX_RX_LEN_DIAGEVENT))
+  if ((buf == NULL) || (val == NULL) || (size < APX_WIRE_SIZE_DIAGEVENT_T))
   {
     return APX_INVALID_ARGUMENT_ERROR;
   }
@@ -760,6 +812,11 @@ static apx_error_t unpack_DiagEvent(uint8_t const *buf, apx_size_t size, DiagEve
   tmp.Active = (buf[12] != 0u);
   *val = tmp;
   return APX_NO_ERROR;
+}
+
+static apx_error_t unpack_DiagEvent(uint8_t const *buf, apx_size_t size, DiagEvent_t *val)
+{
+  return unpack_DiagEvent_t(buf, size, val);
 }
 
 static apx_error_t unpack_Coord2D_t(uint8_t const *buf, apx_size_t size, Coord2D_t *val)
@@ -809,6 +866,85 @@ static apx_error_t unpack_VehiclePosition_t(uint8_t const *buf, apx_size_t size,
 static apx_error_t unpack_VehiclePosition(uint8_t const *buf, apx_size_t size, VehiclePosition_t *val)
 {
   return unpack_VehiclePosition_t(buf, size, val);
+}
+
+static apx_error_t unpack_SensorFrame_t(uint8_t const *buf, apx_size_t size, SensorFrame_t *val)
+{
+  if ((buf == NULL) || (val == NULL) || (size < APX_WIRE_SIZE_SENSORFRAME_T))
+  {
+    return APX_INVALID_ARGUMENT_ERROR;
+  }
+  SensorFrame_t tmp;
+  memset(&tmp, 0, sizeof(tmp));
+  memcpy(&tmp.Header[0], &buf[0], SENSOR_FRAME_HEADER_LEN);
+  for (size_t i = 0u; i < SENSOR_FRAME_READINGS_LEN; ++i)
+  {
+    int16_t const r = cutil_unpack_i16_le(&buf[4u + (i * 2u)]);
+    if ((r < SENSOR_FRAME_READINGS_LOWER_LIMIT) || (r > SENSOR_FRAME_READINGS_UPPER_LIMIT))
+    {
+      return APX_VALUE_RANGE_ERROR;
+    }
+    tmp.Readings[i] = r;
+  }
+  apx_error_t const rc = unpack_PayloadBlob_t(&buf[10], APX_WIRE_SIZE_PAYLOADBLOB_T, &tmp.Payload);
+  if (rc != APX_NO_ERROR)
+  {
+    return rc;
+  }
+  tmp.Seq = buf[19];
+  *val = tmp;
+  return APX_NO_ERROR;
+}
+
+static apx_error_t unpack_SensorFrame(uint8_t const *buf, apx_size_t size, SensorFrame_t *val)
+{
+  return unpack_SensorFrame_t(buf, size, val);
+}
+
+static apx_error_t unpack_Waypoints(uint8_t const *buf, apx_size_t size, Coord2D_t *val)
+{
+  if ((buf == NULL) || (val == NULL) || (size < APX_RX_LEN_WAYPOINTS))
+  {
+    return APX_INVALID_ARGUMENT_ERROR;
+  }
+  Coord2D_t tmp[WAYPOINT_LIST_LEN];
+  for (size_t i = 0u; i < WAYPOINT_LIST_LEN; ++i)
+  {
+    apx_error_t const rc = unpack_Coord2D_t(&buf[i * APX_WIRE_SIZE_COORD2D_T], APX_WIRE_SIZE_COORD2D_T, &tmp[i]);
+    if (rc != APX_NO_ERROR)
+    {
+      return rc;
+    }
+  }
+  memcpy(val, &tmp[0], sizeof(tmp));
+  return APX_NO_ERROR;
+}
+
+static apx_error_t unpack_DiagLog(uint8_t const *buf, apx_size_t size, DiagLog_t *val)
+{
+  if ((buf == NULL) || (val == NULL) || (size < APX_RX_LEN_DIAGLOG))
+  {
+    return APX_INVALID_ARGUMENT_ERROR;
+  }
+  uint8_t const len = buf[0];
+  if (len > DIAG_LOG_MAX_LEN)
+  {
+    return APX_VALUE_LENGTH_ERROR;
+  }
+  DiagLog_t tmp;
+  memset(&tmp, 0, sizeof(tmp));
+  tmp.length = len;
+  for (uint8_t i = 0u; i < len; ++i)
+  {
+    apx_error_t const rc = unpack_DiagEvent_t(
+      &buf[1u + ((size_t)i * APX_WIRE_SIZE_DIAGEVENT_T)], APX_WIRE_SIZE_DIAGEVENT_T, &tmp.elements[i]);
+    if (rc != APX_NO_ERROR)
+    {
+      return rc;
+    }
+  }
+  *val = tmp;
+  return APX_NO_ERROR;
 }
 
 #define DEFINE_SCALAR_DISPATCH(PortName, TypeName, PortIdMacro)                                                        \
@@ -969,6 +1105,51 @@ static void on_require_port_VehiclePosition_written(void *arg, uint8_t const *da
   else
   {
     RefConsumer_OnReadError_Cbk(APX_REFCONSUMER_REQUIRE_PORT_VEHICLEPOSITION, rc);
+  }
+}
+
+static void on_require_port_SensorFrame_written(void *arg, uint8_t const *data, apx_size_t size)
+{
+  (void)arg;
+  SensorFrame_t val;
+  apx_error_t const rc = unpack_SensorFrame(data, size, &val);
+  if (rc == APX_NO_ERROR)
+  {
+    RefConsumer_SensorFrame_Cbk(&val);
+  }
+  else
+  {
+    RefConsumer_OnReadError_Cbk(APX_REFCONSUMER_REQUIRE_PORT_SENSORFRAME, rc);
+  }
+}
+
+static void on_require_port_Waypoints_written(void *arg, uint8_t const *data, apx_size_t size)
+{
+  (void)arg;
+  Coord2D_t val[WAYPOINT_LIST_LEN];
+  apx_error_t const rc = unpack_Waypoints(data, size, &val[0]);
+  if (rc == APX_NO_ERROR)
+  {
+    RefConsumer_Waypoints_Cbk(&val[0]);
+  }
+  else
+  {
+    RefConsumer_OnReadError_Cbk(APX_REFCONSUMER_REQUIRE_PORT_WAYPOINTS, rc);
+  }
+}
+
+static void on_require_port_DiagLog_written(void *arg, uint8_t const *data, apx_size_t size)
+{
+  (void)arg;
+  DiagLog_t val;
+  apx_error_t const rc = unpack_DiagLog(data, size, &val);
+  if (rc == APX_NO_ERROR)
+  {
+    RefConsumer_DiagLog_Cbk(&val);
+  }
+  else
+  {
+    RefConsumer_OnReadError_Cbk(APX_REFCONSUMER_REQUIRE_PORT_DIAGLOG, rc);
   }
 }
 

@@ -74,7 +74,7 @@ int main(int argc, char **argv)
 {
   char const *connect_endpoint = DEFAULT_CONNECT_ENDPOINT;
   bool wait_ack = false;
-  uint32_t expected_ack = 20u;
+  uint32_t expected_ack = 23u;
 
   for (int i = 1; i < argc; ++i)
   {
@@ -188,7 +188,7 @@ int main(int argc, char **argv)
         break;
       }
       published = true;
-      printf("[RefProvider] Published 20 signals\n");
+      printf("[RefProvider] Published 23 signals\n");
     }
 
     if (wait_ack && published && has_ack && (last_ack >= expected_ack))
@@ -277,6 +277,40 @@ static apx_error_t publish_test_vector(void)
   position.Coord.Y = 315;
   position.Heading = 2745u;
 
+  SensorFrame_t frame;
+  memset(&frame, 0, sizeof(frame));
+  frame.Header[0] = 0xAAu;
+  frame.Header[1] = 0xBBu;
+  frame.Header[2] = 0xCCu;
+  frame.Header[3] = 0xDDu;
+  frame.Readings[0] = -125;
+  frame.Readings[1] = 0;
+  frame.Readings[2] = 375;
+  frame.Payload.length = 3u;
+  frame.Payload.data[0] = 0x01u;
+  frame.Payload.data[1] = 0x02u;
+  frame.Payload.data[2] = 0x03u;
+  frame.Seq = 77u;
+
+  Coord2D_t const waypoints[WAYPOINT_LIST_LEN] = {
+    {-100, 100},
+    {0, -50},
+    {250, 500},
+    {1000, -1000},
+  };
+
+  DiagLog_t diag_log;
+  memset(&diag_log, 0, sizeof(diag_log));
+  diag_log.length = 2u;
+  diag_log.elements[0].Code = 1001u;
+  memcpy(&diag_log.elements[0].Label[0], "OK", 3u);
+  diag_log.elements[0].Severity = 1u;
+  diag_log.elements[0].Active = false;
+  diag_log.elements[1].Code = 2002u;
+  memcpy(&diag_log.elements[1].Label[0], "ERR-\xC3\xB6", 7u); // UTF-8 "ERR-ö" (6 bytes < 8)
+  diag_log.elements[1].Severity = 3u;
+  diag_log.elements[1].Active = true;
+
   apx_error_t rc = ApxNode_Write_RefProvider_AmbientTemp(-15);
   if (rc == APX_NO_ERROR)
     rc = ApxNode_Write_RefProvider_GearMode(GEARMODE_DRIVE);
@@ -314,6 +348,12 @@ static apx_error_t publish_test_vector(void)
     rc = ApxNode_Write_RefProvider_SampleHistory(&history);
   if (rc == APX_NO_ERROR)
     rc = ApxNode_Write_RefProvider_VehiclePosition(&position);
+  if (rc == APX_NO_ERROR)
+    rc = ApxNode_Write_RefProvider_SensorFrame(&frame);
+  if (rc == APX_NO_ERROR)
+    rc = ApxNode_Write_RefProvider_Waypoints(&waypoints[0]);
+  if (rc == APX_NO_ERROR)
+    rc = ApxNode_Write_RefProvider_DiagLog(&diag_log);
   // Write DiagEvent last so consumers know all preceding ports have been updated
   if (rc == APX_NO_ERROR)
     rc = ApxNode_Write_RefProvider_DiagEvent(&diag);

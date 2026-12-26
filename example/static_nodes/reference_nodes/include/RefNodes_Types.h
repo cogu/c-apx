@@ -11,6 +11,8 @@
  *   - Arrays: fixed S(0,5000)[4], dynamic s(-500,500)[6*]
  *   - Records: {"Code"S(0,9999)"Label"A[8*]"Severity"C(0,3)"Active"b}
  *   - Nested records: T"Coord2D_t" inside T"VehiclePosition_t"
+ *   - Records with array fields: T"SensorFrame_t" (B[4], s[3], B[8*], C)
+ *   - Arrays of records: fixed T["Coord2D_t"][4], dynamic T["DiagEvent_t"][4*]
  *
  * Copyright (c) 2026 Conny Gustafsson
  * SPDX-License-Identifier: MIT
@@ -159,6 +161,31 @@ typedef struct VehiclePosition_tag
   Coord2D_t Coord;
   uint16_t Heading;
 } VehiclePosition_t;
+
+// T"SensorFrame_t"{"Header"B[4]"Readings"s(-500,500)[3]"Payload"T["PayloadBlob_t"]"Seq"C}
+#define SENSOR_FRAME_HEADER_LEN 4u
+#define SENSOR_FRAME_READINGS_LEN 3u
+#define SENSOR_FRAME_READINGS_LOWER_LIMIT ((int16_t) - 500)
+#define SENSOR_FRAME_READINGS_UPPER_LIMIT ((int16_t)500)
+typedef struct SensorFrame_tag
+{
+  uint8_t Header[SENSOR_FRAME_HEADER_LEN];
+  int16_t Readings[SENSOR_FRAME_READINGS_LEN];
+  PayloadBlob_t Payload;
+  uint8_t Seq;
+} SensorFrame_t;
+
+// T"WaypointList_t"T["Coord2D_t"][4]
+#define WAYPOINT_LIST_LEN 4u
+typedef Coord2D_t WaypointList_t[WAYPOINT_LIST_LEN];
+
+// T"DiagLog_t"T["DiagEvent_t"][4*]
+#define DIAG_LOG_MAX_LEN 4u
+typedef struct DiagLog_tag
+{
+  uint8_t length;
+  DiagEvent_t elements[DIAG_LOG_MAX_LEN];
+} DiagLog_t;
 
 // ConsumerAck: L
 typedef uint32_t ConsumerAck_t;

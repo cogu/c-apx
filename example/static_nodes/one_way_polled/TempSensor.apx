@@ -1,0 +1,4 @@
+APX/1.3
+N"TempSensor"
+T"Temperature_t"s(-400,1250)
+P"Temperature"T["Temperature_t"]:=0

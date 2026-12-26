@@ -21,6 +21,9 @@ T"SampleHistory_t"s(-500,500)[6*]
 T"DiagEvent_t"{"Code"S(0,9999)"Label"A[8*]"Severity"C(0,3)"Active"b}
 T"Coord2D_t"{"X"s(-1000,1000)"Y"s(-1000,1000)}
 T"VehiclePosition_t"{"Coord"T["Coord2D_t"]"Heading"S(0,3599)}
+T"SensorFrame_t"{"Header"B[4]"Readings"s(-500,500)[3]"Payload"T["PayloadBlob_t"]"Seq"C}
+T"WaypointList_t"T["Coord2D_t"][4]
+T"DiagLog_t"T["DiagEvent_t"][4*]
 P"AmbientTemp"T["AmbientTemp_t"]:=20
 P"GearMode"T["GearMode_t"]:=0
 P"SteeringAngle"T["SteeringAngle_t"]:=0
@@ -41,4 +44,7 @@ P"WheelSpeeds"T["WheelSpeeds_t"]:={0,0,0,0}
 P"SampleHistory"T["SampleHistory_t"]:={}
 P"DiagEvent"T["DiagEvent_t"]:={0,"",0,0}
 P"VehiclePosition"T["VehiclePosition_t"]:={{0,0},0}
+P"SensorFrame"T["SensorFrame_t"]
+P"Waypoints"T["WaypointList_t"]:={{0,0},{0,0},{0,0},{0,0}}
+P"DiagLog"T["DiagLog_t"]:={}
 R"ConsumerAck"L:=0

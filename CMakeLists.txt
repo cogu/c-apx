@@ -552,8 +552,11 @@ if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
             example/static_nodes/reference_nodes/src/ApxNode_RefProvider.c
             example/static_nodes/reference_nodes/src/ApxNode_RefConsumer.c
             example/static_nodes/dynamic_bytes/src/ApxNode_DynBytes.c
+            example/static_nodes/one_way_polled/src/ApxNode_TempSensor.c
+            example/static_nodes/one_way_polled/src/ApxNode_TempDisplay.c
             example/static_nodes/test/testsuite_reference_static_nodes.c
             example/static_nodes/test/testsuite_dyn_bytes_static_node.c
+            example/static_nodes/test/testsuite_one_way_static_nodes.c
         )
         get_property(APX_SERVER_EXT_LIBS GLOBAL PROPERTY APX_SERVER_REGISTERED_TARGETS)
         target_link_libraries(apx_unit PRIVATE
@@ -571,6 +574,7 @@ if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
             "${CMAKE_CURRENT_SOURCE_DIR}/example/static_nodes/simple_client/include"
             "${CMAKE_CURRENT_SOURCE_DIR}/example/static_nodes/reference_nodes/include"
             "${CMAKE_CURRENT_SOURCE_DIR}/example/static_nodes/dynamic_bytes/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/example/static_nodes/one_way_polled/include"
         )
         target_compile_definitions(apx_unit PRIVATE UNIT_TEST)
 
