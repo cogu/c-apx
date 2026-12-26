@@ -95,7 +95,7 @@ def test_static_simple_client_on_change_and_port_counts(
     sender_def = tmp_path / "SpeedSender.apx"
     observer_def = tmp_path / "MovingObserver.apx"
     sender_def.write_text('APX/1.3\nN"SpeedSender"\nP"VehicleSpeed"S:=0\n', encoding="utf-8")
-    observer_def.write_text('APX/1.3\nN"MovingObserver"\nR"IsVehicleMoving"b:=0\n', encoding="utf-8")
+    observer_def.write_text('APX/1.3\nN"MovingObserver"\nR"IsVehicleMoving"b:=false\n', encoding="utf-8")
 
     unix_sock = str(tmp_path / "apx.socket")
     mon_sock = str(tmp_path / "monitor.socket")

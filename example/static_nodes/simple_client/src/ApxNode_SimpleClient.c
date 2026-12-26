@@ -47,7 +47,7 @@ static void on_require_port_count_written(void *arg, apx_port_id_t first_port_id
 //////////////////////////////////////////////////////////////////////////////
 static char const m_definition_text[] = "APX/1.3\n"
                                         "N\"SimpleClient\"\n"
-                                        "P\"IsVehicleMoving\"b:=0\n"
+                                        "P\"IsVehicleMoving\"b:=false\n"
                                         "R\"VehicleSpeed\"S:=0\n";
 
 static uint8_t const m_provide_init_data[APX_OUT_PORT_DATA_LEN] = {

@@ -7,7 +7,7 @@ A minimal, self-contained C99 example demonstrating how to write an APX client u
 ```apx
 APX/1.3
 N"SimpleClient"
-P"IsVehicleMoving"b:=0
+P"IsVehicleMoving"b:=false
 R"VehicleSpeed"S:=0
 ```
 

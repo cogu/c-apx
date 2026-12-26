@@ -7,8 +7,8 @@
  * bytecode compiler, or APX Virtual Machine at runtime.
  *
  * Demonstrates:
- *   - R"VehicleSpeed"S:=0     (require-port, uint16, typed callback)
- *   - P"IsVehicleMoving"b:=0  (provide-port, bool, updated on-change)
+ *   - R"VehicleSpeed"S:=0        (require-port, uint16, typed callback)
+ *   - P"IsVehicleMoving"b:=false (provide-port, bool, updated on-change)
  *   - .cin / .cout port connection-count awareness (ignoring unprovided
  *     initial bounce-back when no provider is connected yet)
  *
@@ -227,8 +227,7 @@ void SimpleClient_VehicleSpeed_ConnectionCount_Cbk(apx_port_count_t count)
 
 void SimpleClient_OnReadError_Cbk(apx_port_id_t port_id, apx_error_t error)
 {
-  fprintf(
-    stderr, "[SimpleClient] Read validation error on port %u: %s\n", (unsigned int)port_id, apx_strerror(error));
+  fprintf(stderr, "[SimpleClient] Read validation error on port %u: %s\n", (unsigned int)port_id, apx_strerror(error));
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -316,8 +315,8 @@ static void print_usage(char const *program_name)
   printf("Usage: %s [-c | --connect <endpoint>] [-h | --help]\n"
          "\n"
          "Minimal static APX C client example:\n"
-         "  R\"VehicleSpeed\"S:=0     (input, uint16)\n"
-         "  P\"IsVehicleMoving\"b:=0  (output, bool, updated on-change)\n"
+         "  R\"VehicleSpeed\"S:=0        (input, uint16)\n"
+         "  P\"IsVehicleMoving\"b:=false (output, bool, updated on-change)\n"
          "\n"
          "Default endpoint: %s\n",
     program_name, DEFAULT_CONNECT_ENDPOINT);

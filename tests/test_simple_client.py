@@ -2,7 +2,7 @@
 End-to-end integration tests for example/simple_client (simple-client).
 
 Verifies:
-- Boolean provide-port P"IsVehicleMoving"b:=0 works end-to-end across apx-server.
+- Boolean provide-port P"IsVehicleMoving"b:=false works end-to-end across apx-server.
 - VehicleSpeed > 0 sets IsVehicleMoving to true; VehicleSpeed == 0 sets it to false.
 - On-change suppression: repeated non-zero VehicleSpeed updates do not re-transmit
   IsVehicleMoving over the APX wire (verified via apx-log FILE_WRITE records).
@@ -85,7 +85,7 @@ def test_simple_client_boolean_provide_port_and_on_change_behavior(
     sender_def = tmp_path / "SpeedSender.apx"
     observer_def = tmp_path / "MovingObserver.apx"
     sender_def.write_text('APX/1.3\nN"SpeedSender"\nP"VehicleSpeed"S:=0\n', encoding="utf-8")
-    observer_def.write_text('APX/1.3\nN"MovingObserver"\nR"IsVehicleMoving"b:=0\n', encoding="utf-8")
+    observer_def.write_text('APX/1.3\nN"MovingObserver"\nR"IsVehicleMoving"b:=false\n', encoding="utf-8")
 
     server, mon_sock = _start_monitored_server(tmp_path, apx_server_bin)
     apxlog_path = tmp_path / "simple_client.apxlog"

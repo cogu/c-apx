@@ -3,8 +3,8 @@
  * \brief     Minimal APX client example in C (SimpleClient)
  *
  * Demonstrates a minimal APX client with two ports:
- *   - R"VehicleSpeed"S:=0     (require-port, uint16)
- *   - P"IsVehicleMoving"b:=0  (provide-port, bool)
+ *   - R"VehicleSpeed"S:=0        (require-port, uint16)
+ *   - P"IsVehicleMoving"b:=false (provide-port, bool)
  *
  * Whenever VehicleSpeed changes, the client checks whether speed > 0 and
  * updates IsVehicleMoving only when the boolean value actually changes
@@ -43,7 +43,7 @@
 
 static const char *m_node_definition = "APX/1.3\n"
                                        "N\"SimpleClient\"\n"
-                                       "P\"IsVehicleMoving\"b:=0\n"
+                                       "P\"IsVehicleMoving\"b:=false\n"
                                        "R\"VehicleSpeed\"S:=0\n";
 
 typedef struct simple_client_ctx_tag
@@ -339,8 +339,8 @@ static void print_usage(const char *program_name)
   printf("Usage: %s [-c | --connect <endpoint>] [-h | --help]\n"
          "\n"
          "Minimal APX C client example:\n"
-         "  R\"VehicleSpeed\"S:=0     (input, uint16)\n"
-         "  P\"IsVehicleMoving\"b:=0  (output, bool, updated on-change)\n"
+         "  R\"VehicleSpeed\"S:=0        (input, uint16)\n"
+         "  P\"IsVehicleMoving\"b:=false (output, bool, updated on-change)\n"
          "\n"
          "Default endpoint: %s\n",
     program_name, DEFAULT_CONNECT_ENDPOINT);
