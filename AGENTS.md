@@ -8,7 +8,7 @@ Project context, architectural knowledge, coding conventions, and developer work
 
 `c-apx` is the C reference implementation of [APX](https://github.com/cogu/apx) (AUTOSAR Port eXchange), a lightweight, low-latency streaming IPC and network middleware for automotive signals and embedded systems.
 
-* **Current Release Line**: `v0.4.x` (`master`).
+* **Current Development Track**: `v0.5.x` (`master`); current stable release is `v0.4.x`.
 * **Language Standard**: Strict C99 (`set(CMAKE_C_STANDARD 99)`).
 * **Role in APX Ecosystem**: Reference implementation of APX; implements both client runtimes and the only APX server daemon (`apx-server`). Other implementations (Python, C++) only implement client runtimes.
 * **Specification Support**: Conforms to APX IDL v1.3 and APX VM v2.1.
@@ -16,9 +16,18 @@ Project context, architectural knowledge, coding conventions, and developer work
 
 ## About versions
 
-c-apx v0.4.x is the current mainline release following the v0.3.x alpha series. Planned work is tracked in [Backlog.md](Backlog.md).
+`c-apx` uses odd/even minor versioning:
 
-c-apx v0.2.9 (the maintenance branch) is used in production. That version has many different users and we should be careful when making changes to it.
+* **Even minor versions** (`0.2.x`, `0.4.x`, `0.6.x`, `0.8.x`, ...) are **stable tracks**, updated
+  only when patches are needed.
+* **Odd minor versions** (`0.1.x`, `0.3.x`, `0.5.x`, `0.7.x`, `0.9.x`, ...) are **development tracks**,
+  where active feature work happens leading toward the next stable release.
+
+* `c-apx v0.5.x` is the active development track on `master` (similar to the earlier `v0.3.x` series),
+  leading toward stable `v0.6.0`. Planned work is tracked in [Backlog.md](Backlog.md).
+* `c-apx v0.4.x` is the current stable release and is only updated if patches are needed.
+* `c-apx v0.2.9` (the `maintenance_0.2` branch) is an older stable track used in production. That
+  version has many different users and we should be careful when making changes to it.
 
 ---
 
@@ -135,6 +144,11 @@ All steps must pass with zero formatting violations, zero errors, zero sanitizer
 * All C and C++ source and header files (`.c`, `.h`, `.cpp`) in the **top-level `c-apx` repository** must strictly adhere to the repository root [`.clang-format`](.clang-format).
 * Automatically format modified top-level files using `clang-format -i <file>` or format uncommitted changes with `git clang-format`.
 * Verify zero format violations using `clang-format --dry-run --Werror <files>`.
+
+### Markdown Formatting
+* Wrap prose lines in Markdown files (`.md`) to a maximum of **120 characters** per line.
+* Exceptions are allowed where wrapping would break syntax or readability (for example, Markdown
+  tables, fenced code blocks, and lines containing a single long URL).
 
 ### C99 & Code Quality
 * Write strict, portable C99.
