@@ -125,6 +125,41 @@ sudo cmake --install build/clang-release
 apx-server --version
 ```
 
+### Using `apx_core` as a Standalone C/C++ Client Library
+
+To build and install only `apx_core` (without server, CLI apps, or examples):
+
+```bash
+cmake -S . -B build-lib -GNinja -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_SHARED_LIBS=OFF \
+  -DAPX_BUILD_APPS=OFF -DAPX_BUILD_SERVER=OFF -DAPX_BUILD_EXAMPLES=OFF \
+  -DCMAKE_INSTALL_PREFIX=/usr/local
+cmake --build build-lib
+sudo cmake --install build-lib
+```
+
+Then consume `apx::apx_core` from an external C or C++ CMake project:
+
+```cmake
+find_package(apx 0.5 REQUIRED)
+add_executable(my_client main.c)
+target_link_libraries(my_client PRIVATE apx::apx_core)
+```
+
+Or embed `c-apx` directly via `add_subdirectory` / `FetchContent` (server, apps, examples, and
+install rules default to `OFF` when consumed as a subproject):
+
+```cmake
+add_subdirectory(third_party/c-apx)
+target_link_libraries(my_client PRIVATE apx::apx_core)
+```
+
+For non-CMake Linux builds, `apx_core.pc` is installed under `${CMAKE_INSTALL_LIBDIR}/pkgconfig`:
+
+```bash
+cc -std=c99 main.c $(pkg-config --cflags --libs apx_core) -o my_client
+```
+
 ### Windows CMake Presets (Visual Studio 2026)
 
 Run these commands from an **x64 Native Tools Command Prompt** for Visual Studio.

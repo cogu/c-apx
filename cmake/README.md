@@ -229,6 +229,31 @@ During server startup, configuration is validated:
 
 ---
 
-## 6. Build Instructions
+## 6. Standalone `apx_core` Library Build & Packaging
+
+`c-apx` can be built and installed as a standalone C/C++ client library without compiling
+`apx-server`, CLI apps, or examples:
+
+| Option | Default (top-level) | Default (subproject) | Controls |
+| --- | --- | --- | --- |
+| `APX_BUILD_APPS` | `ON` | `OFF` | `apx-node`, `apx-control`, `apx-perf-test`, `apx-sign`, `apx-mon`, `apx-log` |
+| `APX_BUILD_SERVER` | `ON` | `OFF` | `apx-server` and server `extension/` targets |
+| `APX_BUILD_EXAMPLES` | `ON` | `OFF` | `example/simple_client` and `example/static_nodes` |
+| `APX_INSTALL` | `ON` | `OFF` | CMake `install()` rules (`apx_core`, headers, CMake config, `pkg-config`) |
+
+Installed layout under `CMAKE_INSTALL_PREFIX`:
+- `include/apx/*.h`: Public APX headers (umbrella entry header `apx/apx.h`).
+- `include/apx/deps/*.h`: Transitive helper headers (`pack.h`, `adt_*.h`, `bstr.h`, `dtl_*.h`,
+  `osmacro.h`, `msocket.h`), automatically added to `apx::apx_core` and `apx_core.pc`.
+- `lib/libapx_core.a` (or `.so` / `apx_core.lib`): The `apx_core` library. Static installs also
+  place bundled internal archives (`mbedtls`, `miniz` when fetched) under `lib/apx/` to avoid
+  colliding with system libraries.
+- `lib/cmake/apx/`: `apxConfig.cmake`, `apxConfigVersion.cmake` (`SameMinorVersion`), and
+  `apxTargets.cmake` exporting `apx::apx_core`.
+- `lib/pkgconfig/apx_core.pc`: `pkg-config` metadata for non-CMake builds.
+
+---
+
+## 7. Build Instructions
 
 For instructions on building the APX applications (`apx_server`, `apx_node`, `apx_control`) and running unit tests using GCC, Clang, or MSVC, please refer to the main [README.md](../README.md).

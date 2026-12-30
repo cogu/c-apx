@@ -1,0 +1,15 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+find_dependency(Threads)
+if(@APX_CONFIG_NEEDS_ZLIB@)
+    find_dependency(ZLIB)
+endif()
+if(@APX_CONFIG_NEEDS_EXTERNAL_MINIZ@)
+    find_dependency(miniz CONFIG)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/apxTargets.cmake")
+
+check_required_components(apx)

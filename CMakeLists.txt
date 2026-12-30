@@ -5,13 +5,14 @@ project(apx_core LANGUAGES C VERSION 0.5.0)
 set(APX_VERSION_SUFFIX "")
 set(APX_VERSION_FULL "${PROJECT_VERSION}${APX_VERSION_SUFFIX}")
 
-set(CMAKE_DISABLE_IN_SOURCE_BUILD ON)
-set(CMAKE_DISABLE_SOURCE_CHANGES ON)
-
-set(CMAKE_C_STANDARD 99)
-set(CMAKE_C_STANDARD_REQUIRED ON)
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-set(CMAKE_OPTIMIZE_DEPENDENCIES ON)
+if(PROJECT_IS_TOP_LEVEL)
+    set(CMAKE_DISABLE_IN_SOURCE_BUILD ON)
+    set(CMAKE_DISABLE_SOURCE_CHANGES ON)
+    set(CMAKE_C_STANDARD 99)
+    set(CMAKE_C_STANDARD_REQUIRED ON)
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+    set(CMAKE_OPTIMIZE_DEPENDENCIES ON)
+endif()
 
 if(MSVC)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
@@ -56,7 +57,10 @@ if(APX_ENABLE_CLANG_TIDY AND NOT CMAKE_C_CLANG_TIDY)
     set(CMAKE_C_CLANG_TIDY "${APX_CLANG_TIDY_EXECUTABLE}")
 endif()
 
-option(APX_BUILD_SERVER "Build the APX server executable" ON)
+option(APX_BUILD_SERVER "Build the APX server executable" ${PROJECT_IS_TOP_LEVEL})
+option(APX_BUILD_APPS "Build the APX CLI applications" ${PROJECT_IS_TOP_LEVEL})
+option(APX_BUILD_EXAMPLES "Build the APX client examples" ${PROJECT_IS_TOP_LEVEL})
+option(APX_INSTALL "Generate install targets for c-apx" ${PROJECT_IS_TOP_LEVEL})
 option(APX_SERVER_ENABLE_SOCKET_EXTENSION "Enable Socket Server Extension" ON)
 option(APX_SERVER_ENABLE_TEXT_LOG_EXTENSION "Enable Server Text Log Extension" ON)
 option(APX_SERVER_ENABLE_MONITOR_EXTENSION "Enable Server Monitor Extension" ON)
@@ -105,7 +109,7 @@ else()
 endif()
 message(STATUS "LIBRARY_TYPE=${LIBRARY_TYPE}")
 
-configure_file(cmake/apx_version.h.in apx_version.h)
+configure_file(cmake/apx_version.h.in "${CMAKE_CURRENT_BINARY_DIR}/apx_version.h")
 
 set(CMAKE_THREAD_PREFER_PTHREAD TRUE)
 set(THREADS_PREFER_PTHREAD_FLAG TRUE)
@@ -297,17 +301,17 @@ set (APX_COMMON_SOURCES
 )
 
 ## Submodule include
-add_subdirectory(adt)
-add_subdirectory(bstr)
-add_subdirectory(cutil)
-add_subdirectory(dtl_json)
-add_subdirectory(dtl_type)
+add_subdirectory(adt EXCLUDE_FROM_ALL)
+add_subdirectory(bstr EXCLUDE_FROM_ALL)
+add_subdirectory(cutil EXCLUDE_FROM_ALL)
+add_subdirectory(dtl_json EXCLUDE_FROM_ALL)
+add_subdirectory(dtl_type EXCLUDE_FROM_ALL)
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
 set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
 set(DISABLE_PACKAGE_CONFIG_AND_INSTALL ON CACHE BOOL "" FORCE)
 set(MBEDTLS_CONFIG_FILE "${CMAKE_CURRENT_SOURCE_DIR}/cmake/mbedtls_config.h" CACHE FILEPATH "Mbed TLS config file (overrides default)." FORCE)
-set(CMAKE_POSITION_INDEPENDENT_CODE ON CACHE BOOL "" FORCE)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(_SAVED_C_CLANG_TIDY "${CMAKE_C_CLANG_TIDY}")
 set(_SAVED_CXX_CLANG_TIDY "${CMAKE_CXX_CLANG_TIDY}")
 set(CMAKE_C_CLANG_TIDY "")
@@ -335,7 +339,7 @@ endif()
 set(CMAKE_C_CLANG_TIDY "${_SAVED_C_CLANG_TIDY}")
 set(CMAKE_CXX_CLANG_TIDY "${_SAVED_CXX_CLANG_TIDY}")
 
-add_subdirectory(msocket)
+add_subdirectory(msocket EXCLUDE_FROM_ALL)
 
 get_directory_property(ADT_HEADER_LIST DIRECTORY adt DEFINITION ADT_HEADER_LIST)
 get_directory_property(ADT_SOURCE_LIST DIRECTORY adt DEFINITION ADT_SOURCE_LIST)
@@ -371,6 +375,9 @@ add_library(apx_core ${LIBRARY_TYPE}
             ${MSOCKET_SOURCES}
 )
 
+add_library(apx::apx_core ALIAS apx_core)
+target_compile_features(apx_core PUBLIC c_std_99)
+
 if(DEFINED BYTE_ORDER_VALUE)
     target_compile_definitions(apx_core PRIVATE PLATFORM_BYTE_ORDER=${BYTE_ORDER_VALUE})
 endif()
@@ -386,21 +393,57 @@ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${APX_COMMON_HEADERS} ${AP
 #Enable later once all needed symbols have been chosen for shared library export
 #target_compile_options(apx_core PRIVATE -fvisibility=hidden)
 
+set(_APX_BUNDLED_STATIC_DEPS "")
+set(APX_CONFIG_NEEDS_ZLIB FALSE)
+set(APX_CONFIG_NEEDS_EXTERNAL_MINIZ FALSE)
+set(_APX_MINIZ_FETCHED FALSE)
+
 target_link_libraries(apx_core PRIVATE Threads::Threads)
 if(TARGET mbedtls)
     target_compile_definitions(apx_core PUBLIC MSOCKET_ENABLE_TLS)
-    target_link_libraries(apx_core PUBLIC mbedtls mbedx509 mbedcrypto)
+    if(BUILD_SHARED_LIBS)
+        target_link_libraries(apx_core PRIVATE
+            $<BUILD_INTERFACE:mbedtls>
+            $<BUILD_INTERFACE:mbedx509>
+            $<BUILD_INTERFACE:mbedcrypto>
+        )
+    else()
+        target_link_libraries(apx_core PRIVATE mbedtls mbedx509 mbedcrypto)
+        list(APPEND _APX_BUNDLED_STATIC_DEPS mbedtls mbedx509 mbedcrypto)
+        if(TARGET everest)
+            list(APPEND _APX_BUNDLED_STATIC_DEPS everest)
+        endif()
+        if(TARGET p256m)
+            list(APPEND _APX_BUNDLED_STATIC_DEPS p256m)
+        endif()
+    endif()
 else()
-    target_link_libraries(apx_core PUBLIC mbedcrypto)
+    if(BUILD_SHARED_LIBS)
+        target_link_libraries(apx_core PRIVATE $<BUILD_INTERFACE:mbedcrypto>)
+    else()
+        target_link_libraries(apx_core PRIVATE mbedcrypto)
+        list(APPEND _APX_BUNDLED_STATIC_DEPS mbedcrypto)
+        if(TARGET everest)
+            list(APPEND _APX_BUNDLED_STATIC_DEPS everest)
+        endif()
+        if(TARGET p256m)
+            list(APPEND _APX_BUNDLED_STATIC_DEPS p256m)
+        endif()
+    endif()
 endif()
 if(WIN32)
     target_link_libraries(apx_core PUBLIC ws2_32)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_compile_definitions(apx_core PUBLIC _DEFAULT_SOURCE)
 endif()
 
 if(APX_COMPRESSION_BACKEND STREQUAL "zlib")
     find_package(ZLIB REQUIRED)
     target_link_libraries(apx_core PRIVATE ZLIB::ZLIB)
     target_compile_definitions(apx_core PRIVATE APX_COMPRESSION_BACKEND_ZLIB)
+    if(NOT BUILD_SHARED_LIBS)
+        set(APX_CONFIG_NEEDS_ZLIB TRUE)
+    endif()
     message(STATUS "APX Compression backend: zlib (${ZLIB_VERSION_STRING})")
 elseif(APX_COMPRESSION_BACKEND STREQUAL "miniz")
     find_package(miniz CONFIG QUIET)
@@ -432,11 +475,28 @@ elseif(APX_COMPRESSION_BACKEND STREQUAL "miniz")
         endif()
         set(CMAKE_C_CLANG_TIDY "${_SAVED_C_CLANG_TIDY}")
         set(CMAKE_CXX_CLANG_TIDY "${_SAVED_CXX_CLANG_TIDY}")
+        set(_APX_MINIZ_FETCHED TRUE)
     endif()
-    if(TARGET miniz::miniz)
+    if(_APX_MINIZ_FETCHED AND TARGET miniz)
+        set_target_properties(miniz PROPERTIES
+            INTERFACE_INCLUDE_DIRECTORIES "$<BUILD_INTERFACE:${miniz_SOURCE_DIR}>;$<BUILD_INTERFACE:${miniz_BINARY_DIR}>"
+        )
+        if(BUILD_SHARED_LIBS)
+            target_link_libraries(apx_core PRIVATE $<BUILD_INTERFACE:miniz>)
+        else()
+            target_link_libraries(apx_core PRIVATE miniz)
+            list(APPEND _APX_BUNDLED_STATIC_DEPS miniz)
+        endif()
+    elseif(TARGET miniz::miniz)
         target_link_libraries(apx_core PRIVATE miniz::miniz)
+        if(NOT BUILD_SHARED_LIBS)
+            set(APX_CONFIG_NEEDS_EXTERNAL_MINIZ TRUE)
+        endif()
     elseif(TARGET miniz)
         target_link_libraries(apx_core PRIVATE miniz)
+        if(NOT BUILD_SHARED_LIBS)
+            set(APX_CONFIG_NEEDS_EXTERNAL_MINIZ TRUE)
+        endif()
     else()
         message(FATAL_ERROR "Could not find or build miniz library")
     endif()
@@ -450,61 +510,184 @@ elseif(APX_COMPRESSION_BACKEND STREQUAL "miniz")
 endif()
 
 target_include_directories(apx_core PUBLIC
-"${PROJECT_BINARY_DIR}"
-"${CMAKE_CURRENT_SOURCE_DIR}/adt/include"
-"${CMAKE_CURRENT_SOURCE_DIR}/apx_core/include"
-"${CMAKE_CURRENT_SOURCE_DIR}/bstr/include"
-"${CMAKE_CURRENT_SOURCE_DIR}/cutil/include"
-"${CMAKE_CURRENT_SOURCE_DIR}/dtl_type/include"
-"${CMAKE_CURRENT_SOURCE_DIR}/dtl_json/include"
-"${CMAKE_CURRENT_SOURCE_DIR}/msocket/include"
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/adt/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/apx_core/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/bstr/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cutil/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/dtl_type/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/dtl_json/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/msocket/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/apx/deps>
 )
 target_include_directories(apx_core PRIVATE
-"${CMAKE_CURRENT_SOURCE_DIR}/msocket/source"
+    "${CMAKE_CURRENT_SOURCE_DIR}/msocket/source"
 )
 
 set_target_properties(apx_core PROPERTIES VERSION ${apx_core_VERSION} SOVERSION ${apx_core_VERSION_MAJOR})
 
-install(
-  TARGETS apx_core
-  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-)
+if(APX_INSTALL AND NOT UNIT_TEST)
+    include(CMakePackageConfigHelpers)
 
-### Extensions
-add_subdirectory(extension)
+    install(
+        TARGETS apx_core
+        EXPORT apxTargets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+    )
 
-### Out-of-tree Extensions
-set(APX_REGISTERED_EXTENSION_NAMES "")
-foreach(ext_dir IN LISTS APX_SERVER_EXTENSION_DIRS)
-    if(IS_DIRECTORY "${ext_dir}")
-        cmake_path(GET ext_dir FILENAME ext_name)
-        if(ext_name IN_LIST APX_REGISTERED_EXTENSION_NAMES)
-            message(FATAL_ERROR "Duplicate extension directory name '${ext_name}' in APX_SERVER_EXTENSION_DIRS: ${ext_dir}")
-        endif()
-        list(APPEND APX_REGISTERED_EXTENSION_NAMES "${ext_name}")
-        add_subdirectory("${ext_dir}" "${CMAKE_CURRENT_BINARY_DIR}/custom_extensions/${ext_name}")
-    else()
-        message(FATAL_ERROR "APX_SERVER_EXTENSION_DIRS contains non-existent directory: ${ext_dir}")
+    if(_APX_BUNDLED_STATIC_DEPS)
+        set_target_properties(${_APX_BUNDLED_STATIC_DEPS} PROPERTIES EXCLUDE_FROM_ALL FALSE)
+        add_dependencies(apx_core ${_APX_BUNDLED_STATIC_DEPS})
+        install(
+            TARGETS ${_APX_BUNDLED_STATIC_DEPS}
+            EXPORT apxTargets
+            ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}/apx"
+            LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/apx"
+            RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        )
     endif()
-endforeach()
 
-# Generate extensions_cfg.c based on all registered in-tree and out-of-tree extensions
-set(GENERATED_EXTENSIONS_CFG "${PROJECT_BINARY_DIR}/extensions_cfg.c")
-apx_generate_server_extension_registry("${GENERATED_EXTENSIONS_CFG}")
+    install(
+        DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/apx_core/include/apx/"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/apx"
+        FILES_MATCHING PATTERN "*.h"
+    )
 
-### Applications
+    set(_APX_INSTALL_DEP_HEADERS
+        "${CMAKE_CURRENT_SOURCE_DIR}/apx_core/include/osmacro.h"
+        ${ADT_HEADER_LIST}
+        ${BSTR_HEADER_LIST}
+        ${CUTIL_HEADER_LIST}
+        ${DTL_JSON_HEADER_LIST}
+        ${DTL_TYPE_HEADER_LIST}
+        ${MSOCKET_HEADERS}
+    )
+    list(FILTER _APX_INSTALL_DEP_HEADERS EXCLUDE REGEX "testsocket|msocket_tls_internal")
+
+    install(
+        FILES ${_APX_INSTALL_DEP_HEADERS}
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/apx/deps"
+    )
+
+    install(
+        EXPORT apxTargets
+        FILE apxTargets.cmake
+        NAMESPACE apx::
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/apx"
+    )
+
+    configure_package_config_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/apxConfig.cmake.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/apxConfig.cmake"
+        INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/apx"
+    )
+
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/apxConfigVersion.cmake"
+        VERSION "${PROJECT_VERSION}"
+        COMPATIBILITY SameMinorVersion
+    )
+
+    install(
+        FILES
+            "${CMAKE_CURRENT_BINARY_DIR}/apxConfig.cmake"
+            "${CMAKE_CURRENT_BINARY_DIR}/apxConfigVersion.cmake"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/apx"
+    )
+
+    # Generate pkg-config metadata (apx_core.pc)
+    set(APX_PC_CFLAGS "")
+    if(TARGET mbedtls)
+        string(APPEND APX_PC_CFLAGS " -DMSOCKET_ENABLE_TLS")
+    endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        string(APPEND APX_PC_CFLAGS " -D_DEFAULT_SOURCE")
+    endif()
+    set(APX_PC_REQUIRES_PRIVATE "")
+    if(BUILD_SHARED_LIBS)
+        set(APX_PC_LIBS "-L\${libdir} -lapx_core")
+        set(APX_PC_LIBS_PRIVATE "-lpthread")
+        if(APX_COMPRESSION_BACKEND STREQUAL "zlib")
+            set(APX_PC_REQUIRES_PRIVATE "zlib")
+        endif()
+    else()
+        set(_apx_pc_static_libs "-L\${libdir} -lapx_core")
+        if(_APX_BUNDLED_STATIC_DEPS)
+            string(APPEND _apx_pc_static_libs " -L\${libdir}/apx")
+            foreach(_dep IN LISTS _APX_BUNDLED_STATIC_DEPS)
+                string(APPEND _apx_pc_static_libs " -l${_dep}")
+            endforeach()
+        endif()
+        if(APX_COMPRESSION_BACKEND STREQUAL "zlib")
+            string(APPEND _apx_pc_static_libs " -lz")
+            set(APX_PC_REQUIRES_PRIVATE "zlib")
+        elseif(APX_CONFIG_NEEDS_EXTERNAL_MINIZ)
+            string(APPEND _apx_pc_static_libs " -lminiz")
+        endif()
+        if(WIN32)
+            string(APPEND _apx_pc_static_libs " -lws2_32 -lbcrypt")
+        else()
+            string(APPEND _apx_pc_static_libs " -lpthread")
+        endif()
+        set(APX_PC_LIBS "${_apx_pc_static_libs}")
+        set(APX_PC_LIBS_PRIVATE "")
+    endif()
+
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/apx_core.pc.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/apx_core.pc"
+        @ONLY
+    )
+
+    install(
+        FILES "${CMAKE_CURRENT_BINARY_DIR}/apx_core.pc"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig"
+    )
+endif()
+
+### Extensions (required only for apx-server or unit tests)
+if(APX_BUILD_SERVER OR UNIT_TEST)
+    add_subdirectory(extension)
+
+    ### Out-of-tree Extensions
+    set(APX_REGISTERED_EXTENSION_NAMES "")
+    foreach(ext_dir IN LISTS APX_SERVER_EXTENSION_DIRS)
+        if(IS_DIRECTORY "${ext_dir}")
+            cmake_path(GET ext_dir FILENAME ext_name)
+            if(ext_name IN_LIST APX_REGISTERED_EXTENSION_NAMES)
+                message(FATAL_ERROR "Duplicate extension directory name '${ext_name}' in APX_SERVER_EXTENSION_DIRS: ${ext_dir}")
+            endif()
+            list(APPEND APX_REGISTERED_EXTENSION_NAMES "${ext_name}")
+            add_subdirectory("${ext_dir}" "${CMAKE_CURRENT_BINARY_DIR}/custom_extensions/${ext_name}")
+        else()
+            message(FATAL_ERROR "APX_SERVER_EXTENSION_DIRS contains non-existent directory: ${ext_dir}")
+        endif()
+    endforeach()
+
+    # Generate extensions_cfg.c based on all registered in-tree and out-of-tree extensions
+    set(GENERATED_EXTENSIONS_CFG "${CMAKE_CURRENT_BINARY_DIR}/extensions_cfg.c")
+    apx_generate_server_extension_registry("${GENERATED_EXTENSIONS_CFG}")
+endif()
+
+### Applications & Examples
 if(NOT UNIT_TEST)
-    add_subdirectory(app/apx_node)
-    add_subdirectory(app/apx_control)
-    add_subdirectory(app/apx_perf_test)
-    add_subdirectory(app/apx_sign)
-    add_subdirectory(app/apx_mon)
-    add_subdirectory(app/apx_log)
-    if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_CONFIGURATION_TYPES)
-        add_subdirectory(example/simple_client)
-        add_subdirectory(example/static_nodes)
+    if(APX_BUILD_APPS)
+        add_subdirectory(app/apx_node)
+        add_subdirectory(app/apx_control)
+        add_subdirectory(app/apx_perf_test)
+        add_subdirectory(app/apx_sign)
+        add_subdirectory(app/apx_mon)
+        add_subdirectory(app/apx_log)
+    endif()
+    if(APX_BUILD_EXAMPLES)
+        if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_CONFIGURATION_TYPES)
+            add_subdirectory(example/simple_client)
+            add_subdirectory(example/static_nodes)
+        endif()
     endif()
 endif()
 if(APX_BUILD_SERVER)

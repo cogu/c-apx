@@ -1,0 +1,12 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+exec_prefix=${prefix}
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: apx_core
+Description: C reference implementation of APX (AUTOSAR Port eXchange) client and core library
+Version: @PROJECT_VERSION@
+Cflags: -I${includedir} -I${includedir}/apx/deps@APX_PC_CFLAGS@
+Libs: @APX_PC_LIBS@
+Libs.private: @APX_PC_LIBS_PRIVATE@
+Requires.private: @APX_PC_REQUIRES_PRIVATE@

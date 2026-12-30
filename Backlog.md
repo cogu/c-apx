@@ -138,8 +138,19 @@ Improve `apx_core`'s public client API before packaging it as a standalone C/C++
     manual & automatic reconnect (server restart while client stays alive), typed dynamic
     read/write, dynamic port-count callbacks, file loading, and C++ compilation under ASan/TSan.
 
-## 3. Standalone `apx_core` Library Build & CMake Package Install
+## 3. Standalone `apx_core` Library Build & CMake Package Install (Completed)
 
+* **Status:** Completed. Added `APX_BUILD_APPS`, `APX_BUILD_EXAMPLES`, and `APX_INSTALL` CMake options (defaulting
+  to `ON` when top-level and `OFF` when consumed as a subproject, alongside `APX_BUILD_SERVER`); marked internal
+  submodules `EXCLUDE_FROM_ALL` and skipped `extension/` unless `APX_BUILD_SERVER` or `UNIT_TEST` is enabled;
+  defined `apx::apx_core` alias and converted include directories to `$<BUILD_INTERFACE:...>` /
+  `$<INSTALL_INTERFACE:...>` with headers cleanly scoped under `${CMAKE_INSTALL_INCLUDEDIR}/apx/` and
+  `${CMAKE_INSTALL_INCLUDEDIR}/apx/deps/`; exported `apxConfig.cmake`, `apxConfigVersion.cmake`
+  (`SameMinorVersion`), `apxTargets.cmake`, and `apx_core.pc` (isolating bundled static `mbedtls`/`miniz` archives
+  under `${CMAKE_INSTALL_LIBDIR}/apx/` for static installs and embedding them privately for shared installs); added
+  `_DEFAULT_SOURCE` on Linux for strict `-std=c99` consumers; documented usage in `README.md` and `cmake/README.md`;
+  and added out-of-tree C/C++17 CMake, `pkg-config`, and `add_subdirectory` verification in
+  `tests/test_cmake_package.py`.
 * **Design Proposal**: [design/static_nodes_spec.md](design/static_nodes_spec.md#6-standalone-apx_core-library-build--cmake-packaging)
 * Add `APX_BUILD_APPS` (default `ON`) and `APX_BUILD_EXAMPLES` (default `ON`) CMake options so
   consumers can build only `apx_core`.
