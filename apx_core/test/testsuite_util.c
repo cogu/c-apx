@@ -29,6 +29,7 @@
 static void test_apx_strerror(CuTest *tc);
 static void test_apx_log_level_conversions(CuTest *tc);
 static void test_apx_timestamps(CuTest *tc);
+static void test_apx_fprint_hex_bytes(CuTest *tc);
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE VARIABLES
@@ -44,6 +45,7 @@ CuSuite *testsuite_apx_util(void)
   SUITE_ADD_TEST(suite, test_apx_strerror);
   SUITE_ADD_TEST(suite, test_apx_log_level_conversions);
   SUITE_ADD_TEST(suite, test_apx_timestamps);
+  SUITE_ADD_TEST(suite, test_apx_fprint_hex_bytes);
 
   return suite;
 }
@@ -108,4 +110,26 @@ static void test_apx_timestamps(CuTest *tc)
   uint64_t const mono_ns2 = apx_get_monotonic_time_ns();
   CuAssertTrue(tc, mono_ns1 > 0ULL);
   CuAssertTrue(tc, mono_ns2 >= mono_ns1);
+}
+
+static void test_apx_fprint_hex_bytes(CuTest *tc)
+{
+  char const *tmp_path = "apx_unit_test_hex.tmp";
+  uint8_t const bytes[5] = {0x01u, 0xABu, 0xCDu, 0xEFu, 0x05u};
+
+  FILE *fp = fopen(tmp_path, "wb");
+  CuAssertPtrNotNull(tc, fp);
+  apx_fprint_hex_bytes(fp, 2, bytes, (apx_size_t)sizeof(bytes));
+  fclose(fp);
+
+  fp = fopen(tmp_path, "rb");
+  CuAssertPtrNotNull(tc, fp);
+  char buf[64];
+  memset(buf, 0, sizeof(buf));
+  size_t const nread = fread(buf, 1u, sizeof(buf) - 1u, fp);
+  fclose(fp);
+  (void)remove(tmp_path);
+
+  CuAssertTrue(tc, nread > 0u);
+  CuAssertStrEquals(tc, "01 AB\nCD EF\n05\n", buf);
 }

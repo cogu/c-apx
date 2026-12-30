@@ -57,7 +57,7 @@ void apx_fprint_hex_bytes(FILE *file, int32_t max_columns, const uint8_t *data_b
         }
         byteCount++;
       }
-      printf("\n");
+      fprintf(file, "\n");
     }
   }
 }
