@@ -17,6 +17,11 @@
 #include "apx/error.h"
 #include "apx/types.h"
 
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
 // forward declarations
 struct apx_server_connection_tag;
 struct apx_client_connection_tag;
@@ -38,6 +43,9 @@ struct apx_port_instance_tag;
 typedef void(apx_client_connection_event_func_t)(void *arg, struct apx_client_connection_tag *connection);
 typedef void(apx_client_error_event_func_t)(
   void *arg, struct apx_client_connection_tag *connection, apx_error_t error_code, char const *name);
+typedef void(apx_client_reconnecting_event_func_t)(void *arg, uint32_t attempt, uint32_t delay_ms);
+typedef void(apx_port_count_change_func_t)(
+  void *arg, struct apx_port_instance_tag *port_instance, apx_port_count_t count);
 typedef void(apx_server_connection_event_func_t)(void *arg, struct apx_server_connection_tag *connection);
 typedef void(apx_server_log_write_event_func_t)(void *arg, apx_log_level_t level, const char *label, const char *msg);
 typedef void(apx_ports_connected_event_func_t)(void *arg, struct apx_node_instance_tag *node_instance,
@@ -82,6 +90,9 @@ typedef struct apx_client_event_listener_tag
   apx_client_connection_event_func_t *disconnected;
   apx_port_data_write_func_t *require_port_write;
   apx_client_error_event_func_t *error_notify;
+  apx_client_reconnecting_event_func_t *reconnecting;
+  apx_port_count_change_func_t *provide_port_count_change;
+  apx_port_count_change_func_t *require_port_count_change;
 } apx_client_event_listener_t;
 
 typedef struct apx_server_event_listener_tag
@@ -128,5 +139,8 @@ apx_server_connection_event_listener_t *apx_connection_event_listener_clone(
 void apx_connection_event_listener_delete(apx_server_connection_event_listener_t *self);
 void apx_connection_event_listener_vdelete(void *arg);
 
+#ifdef __cplusplus
+}
+#endif
 
 #endif // APX_EVENT_LISTENER_H

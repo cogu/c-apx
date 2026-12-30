@@ -35,6 +35,8 @@ void apx_client_internal_require_port_write_notification(apx_client_t *self, apx
   apx_port_instance_t *port_instance, const uint8_t *data, apx_size_t size);
 void apx_client_internal_error_notification(
   apx_client_t *self, apx_client_connection_t *connection, apx_error_t error_code, char const *name);
+void apx_client_internal_port_count_change_notification(
+  apx_client_t *self, apx_client_connection_t *connection, apx_port_instance_t *port_instance, apx_port_count_t count);
 
 
 #endif // APX_CLIENT_INTERNAL_H

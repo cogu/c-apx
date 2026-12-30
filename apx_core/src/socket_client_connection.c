@@ -110,6 +110,8 @@ apx_error_t apx_client_socket_connection_create(
     apx_connection_interface_t connection_interface;
     MUTEX_INIT(self->lock);
     self->default_buffer_size = SEND_BUFFER_GROW_SIZE;
+    self->connect_timeout_ms = 0u;
+    self->socket_object = NULL;
     apx_connection_base_vtable_create(&base_connection_vtable, apx_client_socket_connection_vdestroy,
       apx_client_socket_connection_vstart, apx_client_socket_connection_vclose);
     create_connection_interface_vtable(self, &connection_interface);
@@ -177,26 +179,35 @@ apx_connection_type_t apx_client_socket_connection_get_connection_type(apx_clien
 }
 
 #ifndef UNIT_TEST
-apx_error_t apx_client_socket_connection_connect_tcp(
-  apx_client_socket_connection_t *self, const char *address, uint16_t port)
+void apx_client_socket_connection_set_connect_timeout_ms(apx_client_socket_connection_t *self, uint32_t timeout_ms)
 {
   if (self != NULL)
   {
+    MUTEX_LOCK(self->lock);
+    self->connect_timeout_ms = timeout_ms;
+    MUTEX_UNLOCK(self->lock);
+  }
+}
+
+apx_error_t apx_client_socket_connection_connect_tcp(
+  apx_client_socket_connection_t *self, const char *address, uint16_t port)
+{
+  if (self != NULL && address != NULL)
+  {
     apx_error_t retval = APX_NO_ERROR;
-    msocket_t *socketObject = msocket_new(MSOCKET_ADDR_INET);
+    uint8_t const addr_family = (strchr(address, ':') != NULL) ? MSOCKET_ADDR_INET6 : MSOCKET_ADDR_INET;
+    msocket_t *socketObject = msocket_new(addr_family);
     if (socketObject != NULL)
     {
-      int8_t result = 0;
+      MUTEX_LOCK(self->lock);
+      uint32_t const timeout_ms = self->connect_timeout_ms;
+      MUTEX_UNLOCK(self->lock);
+      msocket_set_connect_timeout_ms(socketObject, timeout_ms);
       register_msocket_handler(self, socketObject);
-      result = msocket_connect(socketObject, address, port);
-      if (result != 0)
+      msocket_error_t const result = msocket_connect(socketObject, address, port);
+      if (result != MSOCKET_NO_ERROR)
       {
-        msocket_delete(socketObject);
-        self->socket_object = NULL;
         retval = APX_CONNECTION_ERROR;
-      }
-      else
-      {
       }
     }
     else
@@ -215,15 +226,18 @@ apx_error_t apx_client_socket_connection_connect_tls(
   if (self != NULL && address != NULL && tls_config != NULL)
   {
     apx_error_t retval = APX_NO_ERROR;
-    msocket_t *socketObject = msocket_new(MSOCKET_ADDR_INET);
+    uint8_t const addr_family = (strchr(address, ':') != NULL) ? MSOCKET_ADDR_INET6 : MSOCKET_ADDR_INET;
+    msocket_t *socketObject = msocket_new(addr_family);
     if (socketObject != NULL)
     {
+      MUTEX_LOCK(self->lock);
+      uint32_t const timeout_ms = self->connect_timeout_ms;
+      MUTEX_UNLOCK(self->lock);
+      msocket_set_connect_timeout_ms(socketObject, timeout_ms);
       register_msocket_handler(self, socketObject);
-      msocket_error_t result = msocket_connect_tls(socketObject, address, port, tls_config);
+      msocket_error_t const result = msocket_connect_tls(socketObject, address, port, tls_config);
       if (result != MSOCKET_NO_ERROR)
       {
-        msocket_delete(socketObject);
-        self->socket_object = NULL;
         retval = APX_CONNECTION_ERROR;
       }
     }
@@ -245,23 +259,17 @@ apx_error_t apx_client_socket_connection_connect_tls(
 # ifndef _WIN32
 apx_error_t apx_client_socket_connection_connect_unix(apx_client_socket_connection_t *self, const char *socket_path)
 {
-  if (self != NULL)
+  if (self != NULL && socket_path != NULL)
   {
     apx_error_t retval = APX_NO_ERROR;
     msocket_t *socket_object = msocket_new(MSOCKET_ADDR_UNIX);
     if (socket_object != NULL)
     {
-      int8_t result = 0;
       register_msocket_handler(self, socket_object);
-      result = msocket_unix_connect(socket_object, socket_path);
-      if (result != 0)
+      msocket_error_t const result = msocket_unix_connect(socket_object, socket_path);
+      if (result != MSOCKET_NO_ERROR)
       {
-        msocket_delete(socket_object);
-        self->socket_object = NULL;
         retval = APX_CONNECTION_ERROR;
-      }
-      else
-      {
       }
     }
     else
@@ -282,13 +290,10 @@ apx_error_t apx_client_socket_connection_connect_vsock(
     msocket_t *socket_object = msocket_new(MSOCKET_ADDR_VSOCK);
     if (socket_object != NULL)
     {
-      int8_t result = 0;
       register_msocket_handler(self, socket_object);
-      result = msocket_vsock_connect(socket_object, cid, port);
-      if (result != 0)
+      msocket_error_t const result = msocket_vsock_connect(socket_object, cid, port);
+      if (result != MSOCKET_NO_ERROR)
       {
-        msocket_delete(socket_object);
-        self->socket_object = NULL;
         retval = APX_CONNECTION_ERROR;
       }
     }
@@ -422,7 +427,9 @@ static void register_msocket_handler(apx_client_socket_connection_t *self, SOCKE
     handler_table.tcp_data = on_socket_data;
     handler_table.tcp_disconnected = on_socket_disconnected;
     SOCKET_SET_HANDLER(socket_object, &handler_table, self);
+    MUTEX_LOCK(self->lock);
     self->socket_object = socket_object;
+    MUTEX_UNLOCK(self->lock);
   }
 }
 
@@ -470,9 +477,15 @@ static void on_socket_disconnected(void *arg, void *socket)
 
 static void apx_client_socket_connection_close(apx_client_socket_connection_t *self)
 {
-  if (self != NULL && self->socket_object != NULL)
+  if (self != NULL)
   {
-    SOCKET_OBJECT_CLOSE(self->socket_object);
+    MUTEX_LOCK(self->lock);
+    SOCKET_TYPE *sock = self->socket_object;
+    MUTEX_UNLOCK(self->lock);
+    if (sock != NULL)
+    {
+      SOCKET_OBJECT_CLOSE(sock);
+    }
   }
 }
 

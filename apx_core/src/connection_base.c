@@ -315,6 +315,18 @@ void apx_connection_base_require_port_write_notification(
   }
 }
 
+void apx_connection_base_port_count_change_notification(
+  apx_connection_base_t const *self, apx_port_instance_t *port_instance, apx_port_count_t count)
+{
+  if ((self != NULL) && (port_instance != NULL))
+  {
+    if (self->vtable.port_count_change_notification != NULL)
+    {
+      self->vtable.port_count_change_notification((void *)self, port_instance, count);
+    }
+  }
+}
+
 
 uint32_t apx_connection_base_vget_connection_id(void *arg)
 {

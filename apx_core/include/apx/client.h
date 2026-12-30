@@ -20,8 +20,14 @@
 #include "apx/node_instance.h"
 #include "apx/parser.h"
 #include "apx/port_instance.h"
+#include "apx/static_node.h"
 #include <stdbool.h>
 #include <stdint.h>
+
+#ifdef __cplusplus
+extern "C"
+{
+#endif
 
 //////////////////////////////////////////////////////////////////////////////
 // CONSTANTS AND DATA TYPES
@@ -31,10 +37,38 @@
 struct adt_ary_tag;
 struct adt_list_tag;
 struct adt_hash_tag;
+struct apx_client_reconnect_state_tag;
 struct apx_file_manager_tag;
 struct apx_node_manager_tag;
 struct apx_vm_tag;
 struct msocket_tls_config_tag;
+
+#define APX_CLIENT_DEFAULT_TCP_PORT 5000u
+#define APX_CLIENT_DEFAULT_TLS_PORT 5020u
+#define APX_CLIENT_DEFAULT_VSOCK_PORT 5000u
+
+#define APX_CLIENT_RECONNECT_DEFAULT_INITIAL_DELAY_MS 500u
+#define APX_CLIENT_RECONNECT_DEFAULT_MAX_DELAY_MS 10000u
+#define APX_CLIENT_RECONNECT_DEFAULT_CONNECT_TIMEOUT_MS 5000u
+
+typedef struct apx_client_tls_config_tag
+{
+  char const *ca_cert_path;
+  char const *client_cert_path;
+  char const *client_key_path;
+  uint32_t handshake_timeout_ms;
+} apx_client_tls_config_t;
+
+typedef struct apx_client_reconnect_config_tag
+{
+  bool enabled;
+  bool retry_initial_connect;
+  uint32_t initial_delay_ms;
+  uint32_t max_delay_ms;
+  uint32_t max_attempts;
+  uint32_t connect_timeout_ms;
+  bool jitter;
+} apx_client_reconnect_config_t;
 
 #ifndef APX_EMBEDDED
 # ifdef _WIN32
@@ -58,6 +92,7 @@ typedef struct apx_client_tag
   struct adt_list_tag *event_listeners; // weak references to apx_client_event_listener_t
   struct apx_node_manager_tag *node_manager; // strong reference
   struct apx_vm_tag *vm; // strong refence
+  struct apx_client_reconnect_state_tag *reconnect; // strong reference (reconnect & wait state)
   MUTEX_T lock;
   MUTEX_T event_listener_lock;
   bool is_connected;
@@ -87,9 +122,18 @@ rmf_version_id_t apx_client_get_rmf_proto_id(apx_client_t const *self);
  */
 apx_error_t apx_client_set_definition_compression(apx_client_t *self, bool enabled, int level);
 
+void apx_client_reconnect_config_init(apx_client_reconnect_config_t *config);
+apx_error_t apx_client_set_reconnect_config(apx_client_t *self, apx_client_reconnect_config_t const *config);
+apx_error_t apx_client_get_reconnect_config(apx_client_t const *self, apx_client_reconnect_config_t *config);
+bool apx_client_is_connected(apx_client_t const *self);
+bool apx_client_wait_connected(apx_client_t *self, uint32_t timeout_ms);
+
 #ifdef UNIT_TEST
 apx_error_t apx_client_connect_testsocket(apx_client_t *self, struct testsocket_tag *socket_object);
 #else
+apx_error_t apx_client_connect(apx_client_t *self, char const *endpoint);
+apx_error_t apx_client_connect_tls_endpoint(
+  apx_client_t *self, char const *endpoint, apx_client_tls_config_t const *tls_config);
 apx_error_t apx_client_connect_tcp(apx_client_t *self, const char *address, uint16_t port);
 apx_error_t apx_client_connect_tls(
   apx_client_t *self, const char *address, uint16_t port, const struct msocket_tls_config_tag *tls_config);
@@ -109,6 +153,7 @@ void apx_client_attach_connection(apx_client_t *self, apx_client_connection_t *c
 apx_client_connection_t *apx_client_get_connection(apx_client_t *self);
 
 apx_error_t apx_client_build_node(apx_client_t *self, const char *definition_text);
+apx_error_t apx_client_build_node_from_file(apx_client_t *self, char const *apx_file_path);
 apx_error_t apx_client_attach_static_node(apx_client_t *self, apx_static_node_desc_t const *desc,
   apx_static_node_handlers_t const *handlers, apx_node_instance_t **out_node);
 int32_t apx_client_get_error_line(apx_client_t *self);
@@ -129,21 +174,46 @@ apx_port_instance_t *apx_client_get_provide_port_instance_by_id(
   apx_client_t *self, const char *node_name, apx_port_id_t port_id);
 apx_port_instance_t *apx_client_get_require_port_instance_by_id(
   apx_client_t *self, const char *node_name, apx_port_id_t port_id);
+apx_port_count_t apx_client_get_port_connection_count(
+  apx_client_t const *self, apx_port_instance_t const *port_instance);
 
 /*** Port Data Write API ***/
 apx_error_t apx_client_write_port_data(apx_client_t *self, apx_port_instance_t *port_instance, const dtl_dv_t *value);
-// apx_error_t apx_client_write_port_data_u8(apx_client_t *self, void *portHandle, uint8_t value);
-// apx_error_t apx_client_write_port_data_u16(apx_client_t *self, void *portHandle, uint16_t value);
-// apx_error_t apx_client_write_port_data_u32(apx_client_t *self, void *portHandle, uint32_t value);
+apx_error_t apx_client_write_port_data_bool(apx_client_t *self, apx_port_instance_t *port_instance, bool value);
+apx_error_t apx_client_write_port_data_i8(apx_client_t *self, apx_port_instance_t *port_instance, int8_t value);
+apx_error_t apx_client_write_port_data_u8(apx_client_t *self, apx_port_instance_t *port_instance, uint8_t value);
+apx_error_t apx_client_write_port_data_i16(apx_client_t *self, apx_port_instance_t *port_instance, int16_t value);
+apx_error_t apx_client_write_port_data_u16(apx_client_t *self, apx_port_instance_t *port_instance, uint16_t value);
+apx_error_t apx_client_write_port_data_i32(apx_client_t *self, apx_port_instance_t *port_instance, int32_t value);
+apx_error_t apx_client_write_port_data_u32(apx_client_t *self, apx_port_instance_t *port_instance, uint32_t value);
+apx_error_t apx_client_write_port_data_i64(apx_client_t *self, apx_port_instance_t *port_instance, int64_t value);
+apx_error_t apx_client_write_port_data_u64(apx_client_t *self, apx_port_instance_t *port_instance, uint64_t value);
+apx_error_t apx_client_write_port_data_cstr(apx_client_t *self, apx_port_instance_t *port_instance, char const *str);
+apx_error_t apx_client_write_port_data_bytes(
+  apx_client_t *self, apx_port_instance_t *port_instance, uint8_t const *data, apx_size_t size);
 
 /*** Port Data Read API ***/
 apx_error_t apx_client_read_port_data(apx_client_t *self, apx_port_instance_t *port_instance, dtl_dv_t **dv);
-// apx_error_t apx_client_read_port_data_u8(apx_client_t *self, void *portHandle, uint8_t *value);
-// apx_error_t apx_client_read_port_data_u16(apx_client_t *self, void *portHandle, uint16_t *value);
-// apx_error_t apx_client_read_port_data_u32(apx_client_t *self, void *portHandle, uint32_t *value);
+apx_error_t apx_client_read_port_data_bool(apx_client_t *self, apx_port_instance_t *port_instance, bool *value);
+apx_error_t apx_client_read_port_data_i8(apx_client_t *self, apx_port_instance_t *port_instance, int8_t *value);
+apx_error_t apx_client_read_port_data_u8(apx_client_t *self, apx_port_instance_t *port_instance, uint8_t *value);
+apx_error_t apx_client_read_port_data_i16(apx_client_t *self, apx_port_instance_t *port_instance, int16_t *value);
+apx_error_t apx_client_read_port_data_u16(apx_client_t *self, apx_port_instance_t *port_instance, uint16_t *value);
+apx_error_t apx_client_read_port_data_i32(apx_client_t *self, apx_port_instance_t *port_instance, int32_t *value);
+apx_error_t apx_client_read_port_data_u32(apx_client_t *self, apx_port_instance_t *port_instance, uint32_t *value);
+apx_error_t apx_client_read_port_data_i64(apx_client_t *self, apx_port_instance_t *port_instance, int64_t *value);
+apx_error_t apx_client_read_port_data_u64(apx_client_t *self, apx_port_instance_t *port_instance, uint64_t *value);
+apx_error_t apx_client_read_port_data_cstr(
+  apx_client_t *self, apx_port_instance_t *port_instance, char *dest, apx_size_t dest_size);
+apx_error_t apx_client_read_port_data_bytes(apx_client_t *self, apx_port_instance_t *port_instance, uint8_t *dest,
+  apx_size_t dest_capacity, apx_size_t *out_size);
 
 #ifdef UNIT_TEST
 void apx_client_run(apx_client_t *self);
+#endif
+
+#ifdef __cplusplus
+}
 #endif
 
 #endif // APX_CLIENT_H

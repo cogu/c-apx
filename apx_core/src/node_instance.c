@@ -1313,16 +1313,125 @@ void apx_node_instance_on_client_disconnected(apx_node_instance_t *self)
 {
   if ((self != NULL) && (self->mode == APX_CLIENT_MODE))
   {
+    apx_size_t const num_provide = self->num_provide_ports;
+    apx_size_t const num_require = self->num_require_ports;
+    bool prov_stack[64];
+    bool req_stack[64];
+    bool *prov_was_nonzero = NULL;
+    bool *req_was_nonzero = NULL;
+    bool prov_heap = false;
+    bool req_heap = false;
+
+    if ((self->node_data != NULL) && (num_provide > 0u))
+    {
+      if (num_provide <= 64u)
+      {
+        prov_was_nonzero = &prov_stack[0];
+      }
+      else
+      {
+        prov_was_nonzero = (bool *)malloc(sizeof(bool) * num_provide);
+        prov_heap = (prov_was_nonzero != NULL);
+      }
+      if (prov_was_nonzero != NULL)
+      {
+        for (apx_size_t i = 0u; i < num_provide; ++i)
+        {
+          prov_was_nonzero[i] =
+            (apx_node_data_get_provide_port_connection_count(self->node_data, (apx_port_id_t)i) > 0u);
+        }
+      }
+    }
+    if ((self->node_data != NULL) && (num_require > 0u))
+    {
+      if (num_require <= 64u)
+      {
+        req_was_nonzero = &req_stack[0];
+      }
+      else
+      {
+        req_was_nonzero = (bool *)malloc(sizeof(bool) * num_require);
+        req_heap = (req_was_nonzero != NULL);
+      }
+      if (req_was_nonzero != NULL)
+      {
+        for (apx_size_t i = 0u; i < num_require; ++i)
+        {
+          req_was_nonzero[i] =
+            (apx_node_data_get_require_port_connection_count(self->node_data, (apx_port_id_t)i) > 0u);
+        }
+      }
+    }
+
     MUTEX_LOCK(self->lock);
+    self->definition_file = NULL;
+    self->provide_port_data_file = NULL;
+    self->require_port_data_file = NULL;
+    self->provide_port_count_file = NULL;
+    self->require_port_count_file = NULL;
     self->definition_data_state = APX_DATA_STATE_DISCONNECTED;
     self->provide_port_data_state = APX_DATA_STATE_DISCONNECTED;
     self->require_port_data_state = APX_DATA_STATE_DISCONNECTED;
     self->provide_port_count_data_state = APX_DATA_STATE_DISCONNECTED;
     self->require_port_count_data_state = APX_DATA_STATE_DISCONNECTED;
     MUTEX_UNLOCK(self->lock);
+
     if (self->node_data != NULL)
     {
       apx_node_data_clear_port_connection_counts(self->node_data);
+    }
+
+    apx_connection_base_t *parent_conn = (self->parent != NULL) ? apx_node_manager_get_connection(self->parent) : NULL;
+
+    if (prov_was_nonzero != NULL)
+    {
+      for (apx_size_t i = 0u; i < num_provide; ++i)
+      {
+        if (prov_was_nonzero[i])
+        {
+          if (self->is_static)
+          {
+            if (self->static_handlers.on_provide_port_count_written != NULL)
+            {
+              self->static_handlers.on_provide_port_count_written(self->static_handlers.arg, (apx_port_id_t)i, 1u);
+            }
+          }
+          else if ((parent_conn != NULL) && (self->provide_ports != NULL))
+          {
+            apx_connection_base_port_count_change_notification(parent_conn, &self->provide_ports[i], 0u);
+          }
+        }
+      }
+    }
+
+    if (req_was_nonzero != NULL)
+    {
+      for (apx_size_t i = 0u; i < num_require; ++i)
+      {
+        if (req_was_nonzero[i])
+        {
+          if (self->is_static)
+          {
+            if (self->static_handlers.on_require_port_count_written != NULL)
+            {
+              self->static_handlers.on_require_port_count_written(self->static_handlers.arg, (apx_port_id_t)i, 1u);
+            }
+          }
+          else if ((parent_conn != NULL) && (self->require_ports != NULL))
+          {
+            apx_connection_base_port_count_change_notification(parent_conn, &self->require_ports[i], 0u);
+          }
+        }
+      }
+    }
+
+    if (prov_heap)
+    {
+      free(prov_was_nonzero);
+    }
+    if (req_heap)
+    {
+      free(req_was_nonzero);
     }
   }
 }
@@ -2131,6 +2240,43 @@ static apx_error_t process_remote_write_provide_port_count_data(
 {
   if ((self != NULL) && (self->node_data != NULL))
   {
+    bool const notify_dynamic = (!self->is_static) && (self->mode == APX_CLIENT_MODE) && (self->provide_ports != NULL);
+    apx_size_t const entry_size = (apx_size_t)sizeof(apx_port_count_t);
+    apx_port_id_t const first_port = (apx_port_id_t)(offset / entry_size);
+    apx_size_t num_ports = (size >= entry_size) ? (size / entry_size) : 0u;
+    if (first_port >= self->num_provide_ports)
+    {
+      num_ports = 0u;
+    }
+    else if ((first_port + num_ports) > self->num_provide_ports)
+    {
+      num_ports = self->num_provide_ports - first_port;
+    }
+
+    apx_port_count_t old_stack[64];
+    apx_port_count_t *old_counts = NULL;
+    bool old_heap = false;
+    if (notify_dynamic && (num_ports > 0u))
+    {
+      if (num_ports <= 64u)
+      {
+        old_counts = &old_stack[0];
+      }
+      else
+      {
+        old_counts = (apx_port_count_t *)malloc(sizeof(apx_port_count_t) * num_ports);
+        old_heap = (old_counts != NULL);
+      }
+      if (old_counts != NULL)
+      {
+        for (apx_size_t i = 0u; i < num_ports; ++i)
+        {
+          old_counts[i] =
+            apx_node_data_get_provide_port_connection_count(self->node_data, first_port + (apx_port_id_t)i);
+        }
+      }
+    }
+
     apx_error_t const rc = apx_node_data_write_provide_port_count_data(self->node_data, offset, data, size);
     if ((rc == APX_NO_ERROR) && (self->mode == APX_CLIENT_MODE))
     {
@@ -2140,6 +2286,27 @@ static apx_error_t process_remote_write_provide_port_count_data(
         dispatch_static_port_count_write(
           self->static_handlers.on_provide_port_count_written, self->static_handlers.arg, offset, size);
       }
+      else if ((old_counts != NULL) && (self->parent != NULL))
+      {
+        apx_connection_base_t *parent_conn = apx_node_manager_get_connection(self->parent);
+        if (parent_conn != NULL)
+        {
+          for (apx_size_t i = 0u; i < num_ports; ++i)
+          {
+            apx_port_id_t const port_id = first_port + (apx_port_id_t)i;
+            apx_port_count_t const new_count =
+              apx_node_data_get_provide_port_connection_count(self->node_data, port_id);
+            if (new_count != old_counts[i])
+            {
+              apx_connection_base_port_count_change_notification(parent_conn, &self->provide_ports[port_id], new_count);
+            }
+          }
+        }
+      }
+    }
+    if (old_heap)
+    {
+      free(old_counts);
     }
     return rc;
   }
@@ -2151,6 +2318,43 @@ static apx_error_t process_remote_write_require_port_count_data(
 {
   if ((self != NULL) && (self->node_data != NULL))
   {
+    bool const notify_dynamic = (!self->is_static) && (self->mode == APX_CLIENT_MODE) && (self->require_ports != NULL);
+    apx_size_t const entry_size = (apx_size_t)sizeof(apx_port_count_t);
+    apx_port_id_t const first_port = (apx_port_id_t)(offset / entry_size);
+    apx_size_t num_ports = (size >= entry_size) ? (size / entry_size) : 0u;
+    if (first_port >= self->num_require_ports)
+    {
+      num_ports = 0u;
+    }
+    else if ((first_port + num_ports) > self->num_require_ports)
+    {
+      num_ports = self->num_require_ports - first_port;
+    }
+
+    apx_port_count_t old_stack[64];
+    apx_port_count_t *old_counts = NULL;
+    bool old_heap = false;
+    if (notify_dynamic && (num_ports > 0u))
+    {
+      if (num_ports <= 64u)
+      {
+        old_counts = &old_stack[0];
+      }
+      else
+      {
+        old_counts = (apx_port_count_t *)malloc(sizeof(apx_port_count_t) * num_ports);
+        old_heap = (old_counts != NULL);
+      }
+      if (old_counts != NULL)
+      {
+        for (apx_size_t i = 0u; i < num_ports; ++i)
+        {
+          old_counts[i] =
+            apx_node_data_get_require_port_connection_count(self->node_data, first_port + (apx_port_id_t)i);
+        }
+      }
+    }
+
     apx_error_t const rc = apx_node_data_write_require_port_count_data(self->node_data, offset, data, size);
     if ((rc == APX_NO_ERROR) && (self->mode == APX_CLIENT_MODE))
     {
@@ -2160,6 +2364,27 @@ static apx_error_t process_remote_write_require_port_count_data(
         dispatch_static_port_count_write(
           self->static_handlers.on_require_port_count_written, self->static_handlers.arg, offset, size);
       }
+      else if ((old_counts != NULL) && (self->parent != NULL))
+      {
+        apx_connection_base_t *parent_conn = apx_node_manager_get_connection(self->parent);
+        if (parent_conn != NULL)
+        {
+          for (apx_size_t i = 0u; i < num_ports; ++i)
+          {
+            apx_port_id_t const port_id = first_port + (apx_port_id_t)i;
+            apx_port_count_t const new_count =
+              apx_node_data_get_require_port_connection_count(self->node_data, port_id);
+            if (new_count != old_counts[i])
+            {
+              apx_connection_base_port_count_change_notification(parent_conn, &self->require_ports[port_id], new_count);
+            }
+          }
+        }
+      }
+    }
+    if (old_heap)
+    {
+      free(old_counts);
     }
     return rc;
   }
@@ -2956,13 +3181,16 @@ static apx_error_t remote_route_require_port_data(
 static apx_error_t remote_route_provide_port_data(
   apx_node_instance_t *self, uint32_t offset, uint8_t const *data, apx_size_t size)
 {
-  MUTEX_LOCK(self->lock);
-  apx_file_t *file = self->provide_port_data_file;
-  MUTEX_UNLOCK(self->lock);
   apx_error_t retval = apx_node_data_write_provide_port_data(self->node_data, offset, data, size);
-  if ((retval == APX_NO_ERROR) && (file != NULL) && apx_file_is_open(file))
+  if (retval == APX_NO_ERROR)
   {
-    retval = remote_route_data_to_file(file, offset, data, size);
+    MUTEX_LOCK(self->lock);
+    apx_file_t *file = self->provide_port_data_file;
+    if ((file != NULL) && apx_file_is_open(file))
+    {
+      retval = remote_route_data_to_file(file, offset, data, size);
+    }
+    MUTEX_UNLOCK(self->lock);
   }
   return retval;
 }

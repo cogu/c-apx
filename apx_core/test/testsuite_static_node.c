@@ -753,8 +753,9 @@ static void test_static_node_concurrent_rw_and_disconnect(CuTest *tc)
   CuAssertUIntEquals(tc, 0u, apx_static_node_get_require_port_connection_count(node, 2u));
   CuAssertUIntEquals(tc, 200u, spy.port0_calls);
   CuAssertUIntEquals(tc, 400u, spy.port2_calls);
-  CuAssertUIntEquals(tc, 200u, spy.cout_calls);
-  CuAssertUIntEquals(tc, 200u, spy.cin_calls);
+  /* 200 updates + 2 disconnect-to-0 notifications for the 2 non-zero ports */
+  CuAssertUIntEquals(tc, 202u, spy.cout_calls);
+  CuAssertUIntEquals(tc, 202u, spy.cin_calls);
 
   apx_client_delete(client);
 }

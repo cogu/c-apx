@@ -64,6 +64,7 @@ apx_error_t apx_client_connection_create(apx_client_connection_t *self,
       // init non-overridable virtual functions
     base_connection_vtable->node_created_notification = NULL; // Only used in server mode
     base_connection_vtable->require_port_write_notification = apx_client_connection_vrequire_port_write_notification;
+    base_connection_vtable->port_count_change_notification = apx_client_connection_vport_count_change_notification;
     connection_interface->remote_file_published_notification =
       apx_client_connection_vremote_file_published_notification;
     connection_interface->local_file_published_notification = NULL;
@@ -364,6 +365,16 @@ void apx_client_connection_vrequire_port_write_notification(
   if ((self != NULL) && (port_instance != NULL) && (self->client != NULL))
   {
     apx_client_internal_require_port_write_notification(self->client, self, port_instance, data, size);
+  }
+}
+
+void apx_client_connection_vport_count_change_notification(
+  void *arg, apx_port_instance_t *port_instance, apx_port_count_t count)
+{
+  apx_client_connection_t *self = (apx_client_connection_t *)arg;
+  if ((self != NULL) && (port_instance != NULL) && (self->client != NULL))
+  {
+    apx_client_internal_port_count_change_notification(self->client, self, port_instance, count);
   }
 }
 

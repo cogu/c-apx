@@ -32,6 +32,11 @@
 #include "apx/connection_interface.h"
 #include "osmacro.h"
 
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
 //////////////////////////////////////////////////////////////////////////////
 // PUBLIC CONSTANTS AND DATA TYPES
 //////////////////////////////////////////////////////////////////////////////
@@ -51,6 +56,8 @@ typedef void(apx_port_connector_change_create_notify_func_t)(
 typedef void(apx_node_created_func_t)(void *arg, apx_node_instance_t *node_instance);
 typedef void(apx_require_port_write_notification_func_t)(
   void *arg, apx_port_instance_t *port_instance, uint8_t const *data, apx_size_t size);
+typedef void(apx_port_count_change_notification_func_t)(
+  void *arg, apx_port_instance_t *port_instance, apx_port_count_t count);
 
 typedef struct apx_connection_base_vtable_tag
 {
@@ -60,6 +67,7 @@ typedef struct apx_connection_base_vtable_tag
   apx_node_created_func_t *node_created_notification;
   apx_port_connector_change_create_notify_func_t *port_connector_change_notify;
   apx_require_port_write_notification_func_t *require_port_write_notification;
+  apx_port_count_change_notification_func_t *port_count_change_notification;
 } apx_connection_base_vtable_t;
 
 typedef struct apx_connection_base_tag
@@ -116,6 +124,8 @@ void apx_connection_base_node_created_notification(
   apx_connection_base_t const *self, apx_node_instance_t *node_instance);
 void apx_connection_base_require_port_write_notification(
   apx_connection_base_t const *self, apx_port_instance_t *port_instance, uint8_t const *raw_data, apx_size_t data_size);
+void apx_connection_base_port_count_change_notification(
+  apx_connection_base_t const *self, apx_port_instance_t *port_instance, apx_port_count_t count);
 uint32_t apx_connection_base_vget_connection_id(void *arg);
 rmf_version_id_t apx_connection_base_vget_remotefile_protocol_version_id(void *arg);
 apx_connection_type_t apx_connection_base_vget_connection_type(void *arg);
@@ -130,5 +140,9 @@ void apx_connection_base_disconnect_notification(apx_connection_base_t *self);
 void apx_connection_base_run(apx_connection_base_t *self);
 #endif
 
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // APX_CONNECTION_BASE_H

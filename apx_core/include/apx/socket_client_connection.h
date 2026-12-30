@@ -33,6 +33,7 @@ typedef struct apx_client_socket_connection_tag
   apx_client_connection_t base;
   adt_bytearray_t send_buffer;
   apx_size_t default_buffer_size;
+  uint32_t connect_timeout_ms;
   SOCKET_TYPE *socket_object;
   MUTEX_T lock;
 } apx_client_socket_connection_t;
@@ -51,6 +52,8 @@ apx_connection_type_t apx_client_socket_connection_get_connection_type(apx_clien
 struct msocket_tls_config_tag;
 
 #ifndef UNIT_TEST
+void apx_client_socket_connection_set_connect_timeout_ms(apx_client_socket_connection_t *self, uint32_t timeout_ms);
+void apx_client_socket_connection_set_connect_timeout_ms(apx_client_socket_connection_t *self, uint32_t timeout_ms);
 apx_error_t apx_client_socket_connection_connect_tcp(
   apx_client_socket_connection_t *self, const char *address, uint16_t port);
 apx_error_t apx_client_socket_connection_connect_tls(apx_client_socket_connection_t *self, const char *address,

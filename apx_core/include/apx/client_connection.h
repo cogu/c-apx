@@ -17,6 +17,11 @@
 #include "adt_str.h"
 #include "apx/connection_base.h"
 
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
 //////////////////////////////////////////////////////////////////////////////
 // PUBLIC CONSTANTS AND DATA TYPES
 //////////////////////////////////////////////////////////////////////////////
@@ -83,6 +88,8 @@ apx_error_t apx_client_connection_get_last_error(apx_client_connection_t const *
 const char *apx_client_connection_get_last_error_node(apx_client_connection_t const *self);
 void apx_client_connection_vrequire_port_write_notification(
   void *arg, apx_port_instance_t *port_instance, uint8_t const *data, apx_size_t size);
+void apx_client_connection_vport_count_change_notification(
+  void *arg, apx_port_instance_t *port_instance, apx_port_count_t count);
 
 // ConnectionInterface API
 apx_error_t apx_client_connection_vremote_file_published_notification(void *arg, apx_file_t *file);
@@ -96,5 +103,8 @@ apx_error_t apx_client_connection_vnack_notification(void *arg, apx_error_t erro
 void apx_client_connection_run(apx_client_connection_t *self);
 #endif
 
+#ifdef __cplusplus
+}
+#endif
 
 #endif // APX_CLIENT_CONNECTION_BASE_H

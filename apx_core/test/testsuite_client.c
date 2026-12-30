@@ -12,15 +12,17 @@
 // INCLUDES
 //////////////////////////////////////////////////////////////////////////////
 #include "CuTest.h"
-#include "apx/client.h"
+#include "apx/apx.h"
 #include "apx/client_internal.h"
+#include "apx/client_test_connection.h"
 #include "apx/compress.h"
 #include "apx/crypto.h"
 #include "apx/file_manager.h"
-#include "apx/util.h"
 #include "client_event_listener_spy.h"
+#include "osmacro.h"
 #include "pack.h"
 #include "testsocket.h"
+#include <stdio.h>
 #include <string.h>
 #ifdef MEM_LEAK_CHECK
 # include "CMemLeak.h"
@@ -135,6 +137,11 @@ static void test_apx_client_read_array_of_structs(CuTest *tc);
 static void test_apx_client_error_event_listener(CuTest *tc);
 static void test_apx_client_multi_node_duplicate_name_rejected(CuTest *tc);
 static void test_apx_client_multi_node_reconnect_assigns_distinct_files(CuTest *tc);
+static void test_apx_client_reconnect_config_defaults_and_validation(CuTest *tc);
+static void test_apx_client_is_connected_and_wait_connected(CuTest *tc);
+static void test_apx_client_typed_port_helpers(CuTest *tc);
+static void test_apx_client_dynamic_port_counts_and_disconnect(CuTest *tc);
+static void test_apx_client_build_node_from_file(CuTest *tc);
 
 
 //////////////////////////////////////////////////////////////////////////////
@@ -167,6 +174,11 @@ CuSuite *testsuite_apx_client(void)
   SUITE_ADD_TEST(suite, test_apx_client_error_event_listener);
   SUITE_ADD_TEST(suite, test_apx_client_multi_node_duplicate_name_rejected);
   SUITE_ADD_TEST(suite, test_apx_client_multi_node_reconnect_assigns_distinct_files);
+  SUITE_ADD_TEST(suite, test_apx_client_reconnect_config_defaults_and_validation);
+  SUITE_ADD_TEST(suite, test_apx_client_is_connected_and_wait_connected);
+  SUITE_ADD_TEST(suite, test_apx_client_typed_port_helpers);
+  SUITE_ADD_TEST(suite, test_apx_client_dynamic_port_counts_and_disconnect);
+  SUITE_ADD_TEST(suite, test_apx_client_build_node_from_file);
 
   return suite;
 }
@@ -848,4 +860,438 @@ static void test_apx_client_multi_node_reconnect_assigns_distinct_files(CuTest *
   CuAssertPtrNotNull(tc, apx_file_manager_find_local_file_by_name(fm2, "TestNode1.out"));
 
   apx_client_delete(client);
+}
+
+static void test_apx_client_reconnect_config_defaults_and_validation(CuTest *tc)
+{
+  apx_client_reconnect_config_t cfg;
+  apx_client_reconnect_config_init(&cfg);
+  CuAssertTrue(tc, cfg.enabled);
+  CuAssertUIntEquals(tc, 500u, cfg.initial_delay_ms);
+  CuAssertUIntEquals(tc, 10000u, cfg.max_delay_ms);
+  CuAssertUIntEquals(tc, 5000u, cfg.connect_timeout_ms);
+  CuAssertUIntEquals(tc, 0u, cfg.max_attempts);
+  CuAssertTrue(tc, cfg.retry_initial_connect);
+  CuAssertTrue(tc, cfg.jitter);
+
+  apx_client_t *client = apx_client_new();
+  CuAssertPtrNotNull(tc, client);
+
+  apx_client_reconnect_config_t got;
+  memset(&got, 0xAA, sizeof(got));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_get_reconnect_config(client, &got));
+  CuAssertFalse(tc, got.enabled);
+  CuAssertUIntEquals(tc, 500u, got.initial_delay_ms);
+  CuAssertUIntEquals(tc, 10000u, got.max_delay_ms);
+
+  /* Invalid configs */
+  CuAssertIntEquals(tc, APX_INVALID_ARGUMENT_ERROR, apx_client_set_reconnect_config(NULL, &cfg));
+  CuAssertIntEquals(tc, APX_INVALID_ARGUMENT_ERROR, apx_client_get_reconnect_config(NULL, &got));
+  CuAssertIntEquals(tc, APX_INVALID_ARGUMENT_ERROR, apx_client_get_reconnect_config(client, NULL));
+
+  apx_client_reconnect_config_init(&cfg);
+  cfg.enabled = true;
+  cfg.initial_delay_ms = 2000u;
+  cfg.max_delay_ms = 1000u;
+  CuAssertIntEquals(tc, APX_INVALID_ARGUMENT_ERROR, apx_client_set_reconnect_config(client, &cfg));
+
+  /* Zero initial/max delays default cleanly */
+  apx_client_reconnect_config_init(&cfg);
+  cfg.initial_delay_ms = 0u;
+  cfg.max_delay_ms = 0u;
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_set_reconnect_config(client, &cfg));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_get_reconnect_config(client, &got));
+  CuAssertUIntEquals(tc, 500u, got.initial_delay_ms);
+  CuAssertUIntEquals(tc, 10000u, got.max_delay_ms);
+
+  /* Valid config round-trip */
+  apx_client_reconnect_config_init(&cfg);
+  cfg.enabled = true;
+  cfg.initial_delay_ms = 100u;
+  cfg.max_delay_ms = 2500u;
+  cfg.connect_timeout_ms = 1500u;
+  cfg.max_attempts = 5u;
+  cfg.retry_initial_connect = false;
+  cfg.jitter = false;
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_set_reconnect_config(client, &cfg));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_get_reconnect_config(client, &got));
+  CuAssertTrue(tc, got.enabled);
+  CuAssertUIntEquals(tc, 100u, got.initial_delay_ms);
+  CuAssertUIntEquals(tc, 2500u, got.max_delay_ms);
+  CuAssertUIntEquals(tc, 1500u, got.connect_timeout_ms);
+  CuAssertUIntEquals(tc, 5u, got.max_attempts);
+  CuAssertFalse(tc, got.retry_initial_connect);
+  CuAssertFalse(tc, got.jitter);
+
+  /* NULL resets to default disabled config */
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_set_reconnect_config(client, NULL));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_get_reconnect_config(client, &got));
+  CuAssertFalse(tc, got.enabled);
+  CuAssertUIntEquals(tc, 500u, got.initial_delay_ms);
+
+  apx_client_delete(client);
+}
+
+typedef struct wait_connected_thread_ctx_tag
+{
+  apx_client_t *client;
+  uint32_t timeout_ms;
+  bool result;
+} wait_connected_thread_ctx_t;
+
+static THREAD_PROTO(wait_connected_worker, arg)
+{
+  wait_connected_thread_ctx_t *ctx = (wait_connected_thread_ctx_t *)arg;
+  ctx->result = apx_client_wait_connected(ctx->client, ctx->timeout_ms);
+  THREAD_RETURN(0);
+}
+
+static void test_apx_client_is_connected_and_wait_connected(CuTest *tc)
+{
+  CuAssertFalse(tc, apx_client_is_connected(NULL));
+  CuAssertFalse(tc, apx_client_wait_connected(NULL, 10u));
+
+  apx_client_t *client = apx_client_new();
+  CuAssertPtrNotNull(tc, client);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_build_node(client, m_apx_definition1));
+
+  CuAssertFalse(tc, apx_client_is_connected(client));
+  CuAssertFalse(tc, apx_client_wait_connected(client, 0u));
+  CuAssertFalse(tc, apx_client_wait_connected(client, 20u));
+
+  /* Spawn a waiter thread, then connect via test connection so condvar wakeup is exercised */
+  wait_connected_thread_ctx_t wctx;
+  wctx.client = client;
+  wctx.timeout_ms = 2000u;
+  wctx.result = false;
+
+  THREAD_T waiter_thread;
+#ifdef _WIN32
+  unsigned int waiter_tid = 0u;
+  THREAD_CREATE(waiter_thread, wait_connected_worker, &wctx, waiter_tid);
+#else
+  int const thread_rc = THREAD_CREATE(waiter_thread, wait_connected_worker, &wctx);
+  CuAssertIntEquals(tc, 0, thread_rc);
+#endif
+
+  SLEEP(25);
+  apx_client_test_connection_t *conn = apx_client_test_connection_new();
+  CuAssertPtrNotNull(tc, conn);
+  apx_client_attach_connection(client, &conn->base);
+  apx_client_connection_connected_notification(&conn->base);
+  apx_client_test_connection_greeting_header_accepted_notification(conn);
+  apx_client_test_connection_run(conn);
+
+  THREAD_JOIN(waiter_thread);
+  THREAD_DESTROY(waiter_thread);
+
+  CuAssertTrue(tc, wctx.result);
+  CuAssertTrue(tc, apx_client_is_connected(client));
+  CuAssertTrue(tc, apx_client_wait_connected(client, 0u));
+
+  apx_client_disconnect(client);
+  CuAssertFalse(tc, apx_client_is_connected(client));
+
+  apx_client_delete(client);
+}
+
+static void test_apx_client_typed_port_helpers(CuTest *tc)
+{
+  char const *apx_def = "APX/1.3\n"
+                        "N\"TypedNode\"\n"
+                        "P\"PBool\"b:=false\n"
+                        "P\"PI8\"c:=0\n"
+                        "P\"PU8\"C:=0\n"
+                        "P\"PI16\"s:=0\n"
+                        "P\"PU16\"S:=0\n"
+                        "P\"PI32\"l:=0\n"
+                        "P\"PU32\"L:=0\n"
+                        "P\"PI64\"q:=0\n"
+                        "P\"PU64\"Q:=0\n"
+                        "P\"PStr\"A[16*]:=\"\"\n"
+                        "P\"PBytes\"B[16*]:={}\n"
+                        "R\"RBool\"b:=false\n"
+                        "R\"RI8\"c:=0\n"
+                        "R\"RU8\"C:=0\n"
+                        "R\"RI16\"s:=0\n"
+                        "R\"RU16\"S:=0\n"
+                        "R\"RI32\"l:=0\n"
+                        "R\"RU32\"L:=0\n"
+                        "R\"RI64\"q:=0\n"
+                        "R\"RU64\"Q:=0\n"
+                        "R\"RStr\"A[16*]:=\"\"\n"
+                        "R\"RBytes\"B[16*]:={}\n";
+
+  apx_client_t *client = apx_client_new();
+  CuAssertPtrNotNull(tc, client);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_build_node(client, apx_def));
+  apx_node_instance_t *node = apx_client_get_last_attached_node(client);
+  CuAssertPtrNotNull(tc, node);
+  apx_node_data_t *nd = apx_node_instance_get_node_data(node);
+  CuAssertPtrNotNull(tc, nd);
+
+  apx_port_instance_t *p_bool = apx_client_get_port_instance_by_name(client, "TypedNode", "PBool");
+  apx_port_instance_t *p_i8 = apx_client_get_port_instance_by_name(client, "TypedNode", "PI8");
+  apx_port_instance_t *p_u8 = apx_client_get_port_instance_by_name(client, "TypedNode", "PU8");
+  apx_port_instance_t *p_i16 = apx_client_get_port_instance_by_name(client, "TypedNode", "PI16");
+  apx_port_instance_t *p_u16 = apx_client_get_port_instance_by_name(client, "TypedNode", "PU16");
+  apx_port_instance_t *p_i32 = apx_client_get_port_instance_by_name(client, "TypedNode", "PI32");
+  apx_port_instance_t *p_u32 = apx_client_get_port_instance_by_name(client, "TypedNode", "PU32");
+  apx_port_instance_t *p_i64 = apx_client_get_port_instance_by_name(client, "TypedNode", "PI64");
+  apx_port_instance_t *p_u64 = apx_client_get_port_instance_by_name(client, "TypedNode", "PU64");
+  apx_port_instance_t *p_str = apx_client_get_port_instance_by_name(client, "TypedNode", "PStr");
+  apx_port_instance_t *p_bytes = apx_client_get_port_instance_by_name(client, "TypedNode", "PBytes");
+
+  apx_port_instance_t *r_bool = apx_client_get_port_instance_by_name(client, "TypedNode", "RBool");
+  apx_port_instance_t *r_i8 = apx_client_get_port_instance_by_name(client, "TypedNode", "RI8");
+  apx_port_instance_t *r_u8 = apx_client_get_port_instance_by_name(client, "TypedNode", "RU8");
+  apx_port_instance_t *r_i16 = apx_client_get_port_instance_by_name(client, "TypedNode", "RI16");
+  apx_port_instance_t *r_u16 = apx_client_get_port_instance_by_name(client, "TypedNode", "RU16");
+  apx_port_instance_t *r_i32 = apx_client_get_port_instance_by_name(client, "TypedNode", "RI32");
+  apx_port_instance_t *r_u32 = apx_client_get_port_instance_by_name(client, "TypedNode", "RU32");
+  apx_port_instance_t *r_i64 = apx_client_get_port_instance_by_name(client, "TypedNode", "RI64");
+  apx_port_instance_t *r_u64 = apx_client_get_port_instance_by_name(client, "TypedNode", "RU64");
+  apx_port_instance_t *r_str = apx_client_get_port_instance_by_name(client, "TypedNode", "RStr");
+  apx_port_instance_t *r_bytes = apx_client_get_port_instance_by_name(client, "TypedNode", "RBytes");
+
+  uint8_t const sample_bytes[4] = {0xDEu, 0xADu, 0xBEu, 0xEFu};
+
+  /* Write all provide ports */
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_write_port_data_bool(client, p_bool, true));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_write_port_data_i8(client, p_i8, -42));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_write_port_data_u8(client, p_u8, 200u));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_write_port_data_i16(client, p_i16, -12345));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_write_port_data_u16(client, p_u16, 54321u));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_write_port_data_i32(client, p_i32, -123456789));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_write_port_data_u32(client, p_u32, 3123456789u));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_write_port_data_i64(client, p_i64, -5000000000LL));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_write_port_data_u64(client, p_u64, 1700000000123456789ULL));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_write_port_data_cstr(client, p_str, "G\xC3\xB6teborg"));
+  CuAssertIntEquals(
+    tc, APX_NO_ERROR, apx_client_write_port_data_bytes(client, p_bytes, sample_bytes, sizeof(sample_bytes)));
+
+  /* Loopback serialized provide data buffer directly into require data buffer */
+  apx_size_t const out_size = apx_node_data_provide_port_data_size(nd);
+  CuAssertUIntEquals(tc, out_size, apx_node_data_require_port_data_size(nd));
+  uint8_t *loopback = (uint8_t *)malloc(out_size);
+  CuAssertPtrNotNull(tc, loopback);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_node_data_read_provide_port_data(nd, 0u, loopback, out_size));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_node_data_write_require_port_data(nd, 0u, loopback, out_size));
+  free(loopback);
+
+  /* Read back all require ports using typed helpers */
+  bool v_bool = false;
+  int8_t v_i8 = 0;
+  uint8_t v_u8 = 0u;
+  int16_t v_i16 = 0;
+  uint16_t v_u16 = 0u;
+  int32_t v_i32 = 0;
+  uint32_t v_u32 = 0u;
+  int64_t v_i64 = 0;
+  uint64_t v_u64 = 0u;
+  char str_buf[32];
+  uint8_t byte_buf[16];
+  apx_size_t byte_len = 0u;
+
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_read_port_data_bool(client, r_bool, &v_bool));
+  CuAssertTrue(tc, v_bool);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_read_port_data_i8(client, r_i8, &v_i8));
+  CuAssertIntEquals(tc, -42, (int)v_i8);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_read_port_data_u8(client, r_u8, &v_u8));
+  CuAssertUIntEquals(tc, 200u, (unsigned int)v_u8);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_read_port_data_i16(client, r_i16, &v_i16));
+  CuAssertIntEquals(tc, -12345, (int)v_i16);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_read_port_data_u16(client, r_u16, &v_u16));
+  CuAssertUIntEquals(tc, 54321u, (unsigned int)v_u16);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_read_port_data_i32(client, r_i32, &v_i32));
+  CuAssertIntEquals(tc, -123456789, v_i32);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_read_port_data_u32(client, r_u32, &v_u32));
+  CuAssertUIntEquals(tc, 3123456789u, v_u32);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_read_port_data_i64(client, r_i64, &v_i64));
+  CuAssertTrue(tc, v_i64 == -5000000000LL);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_read_port_data_u64(client, r_u64, &v_u64));
+  CuAssertTrue(tc, v_u64 == 1700000000123456789ULL);
+
+  CuAssertIntEquals(
+    tc, APX_NO_ERROR, apx_client_read_port_data_cstr(client, r_str, str_buf, (apx_size_t)sizeof(str_buf)));
+  CuAssertStrEquals(tc, "G\xC3\xB6teborg", str_buf);
+
+  /* Buffer-too-small check for cstr and bytes */
+  char tiny_str[4];
+  apx_size_t needed_len = 0u;
+  CuAssertIntEquals(
+    tc, APX_VALUE_LENGTH_ERROR, apx_client_read_port_data_cstr(client, r_str, tiny_str, (apx_size_t)sizeof(tiny_str)));
+
+  CuAssertIntEquals(tc, APX_NO_ERROR,
+    apx_client_read_port_data_bytes(client, r_bytes, byte_buf, (apx_size_t)sizeof(byte_buf), &byte_len));
+  CuAssertUIntEquals(tc, 4u, byte_len);
+  CuAssertTrue(tc, memcmp(byte_buf, sample_bytes, 4u) == 0);
+
+  uint8_t tiny_bytes[2];
+  CuAssertIntEquals(tc, APX_VALUE_LENGTH_ERROR,
+    apx_client_read_port_data_bytes(client, r_bytes, tiny_bytes, (apx_size_t)sizeof(tiny_bytes), &needed_len));
+  CuAssertUIntEquals(tc, 4u, needed_len);
+
+  /* Range error when reading 54321 into uint8_t */
+  CuAssertIntEquals(tc, APX_VALUE_RANGE_ERROR, apx_client_read_port_data_u8(client, r_u16, &v_u8));
+  /* Invalid arguments */
+  CuAssertIntEquals(tc, APX_INVALID_ARGUMENT_ERROR, apx_client_read_port_data_u16(NULL, r_u16, &v_u16));
+  CuAssertIntEquals(tc, APX_INVALID_ARGUMENT_ERROR, apx_client_read_port_data_u16(client, r_u16, NULL));
+  CuAssertIntEquals(tc, APX_INVALID_ARGUMENT_ERROR, apx_client_write_port_data_cstr(client, p_str, NULL));
+
+  apx_client_delete(client);
+}
+
+typedef struct port_count_spy_tag
+{
+  uint32_t provide_calls;
+  uint32_t require_calls;
+  apx_port_instance_t *last_provide_port;
+  apx_port_instance_t *last_require_port;
+  apx_port_count_t last_provide_count;
+  apx_port_count_t last_require_count;
+} port_count_spy_t;
+
+static void on_spy_provide_port_count(void *arg, apx_port_instance_t *port_instance, apx_port_count_t count)
+{
+  port_count_spy_t *spy = (port_count_spy_t *)arg;
+  spy->provide_calls++;
+  spy->last_provide_port = port_instance;
+  spy->last_provide_count = count;
+}
+
+static void on_spy_require_port_count(void *arg, apx_port_instance_t *port_instance, apx_port_count_t count)
+{
+  port_count_spy_t *spy = (port_count_spy_t *)arg;
+  spy->require_calls++;
+  spy->last_require_port = port_instance;
+  spy->last_require_count = count;
+}
+
+static void test_apx_client_dynamic_port_counts_and_disconnect(CuTest *tc)
+{
+  char const *apx_def = "APX/1.3\n"
+                        "N\"CountNode\"\n"
+                        "P\"OutSig\"C:=0\n"
+                        "R\"InSig\"C:=0\n";
+
+  apx_client_t *client = apx_client_new();
+  CuAssertPtrNotNull(tc, client);
+
+  port_count_spy_t spy;
+  memset(&spy, 0, sizeof(spy));
+  apx_client_event_listener_t listener;
+  memset(&listener, 0, sizeof(listener));
+  listener.arg = &spy;
+  listener.provide_port_count_change = on_spy_provide_port_count;
+  listener.require_port_count_change = on_spy_require_port_count;
+  apx_client_register_event_listener(client, &listener);
+
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_build_node(client, apx_def));
+  apx_port_instance_t *out_port = apx_client_get_port_instance_by_name(client, "CountNode", "OutSig");
+  apx_port_instance_t *in_port = apx_client_get_port_instance_by_name(client, "CountNode", "InSig");
+  CuAssertPtrNotNull(tc, out_port);
+  CuAssertPtrNotNull(tc, in_port);
+
+  CuAssertUIntEquals(tc, 0u, apx_client_get_port_connection_count(client, out_port));
+  CuAssertUIntEquals(tc, 0u, apx_client_get_port_connection_count(client, in_port));
+
+  apx_client_test_connection_t *conn = apx_client_test_connection_new();
+  CuAssertPtrNotNull(tc, conn);
+  apx_client_attach_connection(client, &conn->base);
+  apx_client_test_connection_greeting_header_accepted_notification(conn);
+  apx_client_test_connection_run(conn);
+
+  uint32_t const cout_addr = APX_PORT_COUNT_ADDRESS_START;
+  uint32_t const cin_addr = APX_PORT_COUNT_ADDRESS_START + 0x400u;
+  CuAssertIntEquals(
+    tc, APX_NO_ERROR, apx_client_test_connection_publish_remote_file(conn, cout_addr, "CountNode.cout", 2u));
+  CuAssertIntEquals(
+    tc, APX_NO_ERROR, apx_client_test_connection_publish_remote_file(conn, cin_addr, "CountNode.cin", 2u));
+  apx_client_test_connection_run(conn);
+
+  uint8_t count_buf[2];
+  packLE(count_buf, 1u, UINT16_SIZE);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_test_connection_write_remote_data(conn, cout_addr, count_buf, 2u));
+  packLE(count_buf, 2u, UINT16_SIZE);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_test_connection_write_remote_data(conn, cin_addr, count_buf, 2u));
+  apx_client_test_connection_run(conn);
+
+  CuAssertUIntEquals(tc, 1u, apx_client_get_port_connection_count(client, out_port));
+  CuAssertUIntEquals(tc, 2u, apx_client_get_port_connection_count(client, in_port));
+  CuAssertUIntEquals(tc, 1u, spy.provide_calls);
+  CuAssertPtrEquals(tc, out_port, spy.last_provide_port);
+  CuAssertUIntEquals(tc, 1u, spy.last_provide_count);
+  CuAssertUIntEquals(tc, 1u, spy.require_calls);
+  CuAssertPtrEquals(tc, in_port, spy.last_require_port);
+  CuAssertUIntEquals(tc, 2u, spy.last_require_count);
+
+  /* Writing the same count again must not fire duplicate notifications */
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_test_connection_write_remote_data(conn, cin_addr, count_buf, 2u));
+  apx_client_test_connection_run(conn);
+  CuAssertUIntEquals(tc, 1u, spy.require_calls);
+
+  /* Disconnecting must zero counts and fire drop-to-0 notifications */
+  apx_client_connection_disconnected_notification(&conn->base);
+  CuAssertUIntEquals(tc, 0u, apx_client_get_port_connection_count(client, out_port));
+  CuAssertUIntEquals(tc, 0u, apx_client_get_port_connection_count(client, in_port));
+  CuAssertUIntEquals(tc, 2u, spy.provide_calls);
+  CuAssertUIntEquals(tc, 0u, spy.last_provide_count);
+  CuAssertUIntEquals(tc, 2u, spy.require_calls);
+  CuAssertUIntEquals(tc, 0u, spy.last_require_count);
+
+  apx_client_delete(client);
+}
+
+static void test_apx_client_build_node_from_file(CuTest *tc)
+{
+  char const *apx_path = "apx_unit_test_file_node.apx";
+  char const *sig_path = "apx_unit_test_file_node.sig";
+  char const *apx_content = "APX/1.3\n"
+                            "N\"FileLoadedNode\"\n"
+                            "P\"Heartbeat\"L:=0\n";
+
+  FILE *f = fopen(apx_path, "wb");
+  CuAssertPtrNotNull(tc, f);
+  CuAssertUIntEquals(
+    tc, (unsigned int)strlen(apx_content), (unsigned int)fwrite(apx_content, 1u, strlen(apx_content), f));
+  fclose(f);
+  (void)remove(sig_path);
+
+  /* Load unsigned node from file */
+  apx_client_t *client = apx_client_new();
+  CuAssertPtrNotNull(tc, client);
+  CuAssertIntEquals(tc, APX_INVALID_ARGUMENT_ERROR, apx_client_build_node_from_file(NULL, apx_path));
+  CuAssertIntEquals(tc, APX_INVALID_ARGUMENT_ERROR, apx_client_build_node_from_file(client, NULL));
+  CuAssertIntEquals(tc, APX_FILE_NOT_FOUND_ERROR, apx_client_build_node_from_file(client, "nonexistent_apx_12345.apx"));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_build_node_from_file(client, apx_path));
+
+  apx_node_instance_t *node = apx_client_get_last_attached_node(client);
+  CuAssertPtrNotNull(tc, node);
+  CuAssertStrEquals(tc, "FileLoadedNode", apx_node_instance_get_name(node));
+  CuAssertIntEquals(tc, RMF_SIGNATURE_TYPE_NONE, (int)node->signature_type);
+  apx_client_delete(client);
+
+  /* Create adjacent 64-byte .sig file and reload */
+  uint8_t dummy_sig[RMF_SIGNATURE_SIZE_ECDSA_P256];
+  for (size_t i = 0u; i < sizeof(dummy_sig); ++i)
+  {
+    dummy_sig[i] = (uint8_t)(i + 1u);
+  }
+  f = fopen(sig_path, "wb");
+  CuAssertPtrNotNull(tc, f);
+  CuAssertUIntEquals(tc, (unsigned int)sizeof(dummy_sig), (unsigned int)fwrite(dummy_sig, 1u, sizeof(dummy_sig), f));
+  fclose(f);
+
+  client = apx_client_new();
+  CuAssertPtrNotNull(tc, client);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_client_build_node_from_file(client, apx_path));
+  node = apx_client_get_last_attached_node(client);
+  CuAssertPtrNotNull(tc, node);
+  CuAssertIntEquals(tc, RMF_SIGNATURE_TYPE_ECDSA_P256, (int)node->signature_type);
+  CuAssertTrue(tc, memcmp(node->signature_data, dummy_sig, sizeof(dummy_sig)) == 0);
+  apx_client_delete(client);
+
+  (void)remove(sig_path);
+  (void)remove(apx_path);
 }
