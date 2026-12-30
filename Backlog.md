@@ -164,12 +164,22 @@ Improve `apx_core`'s public client API before packaging it as a standalone C/C++
 
 ---
 
-# Release v0.5.2 (`apx-node` NDJSON Output & Port Counts)
+# Release v0.5.2 (`apx-node` NDJSON Output, Port Counts & Auto-Reconnect)
 
-The focus of v0.5.2 is adding a strict machine-readable NDJSON output mode and `.cin`/`.cout`
-connector count events to `apx-node`.
+The focus of v0.5.2 is adding a strict machine-readable NDJSON output mode, `.cin`/`.cout` connector
+count events, JSON byte-array support, and optional auto-reconnect to `apx-node`.
 
-## 1. Strict NDJSON Output Mode and Port Connector Count Events in `apx-node`
+## 1. Strict NDJSON Output Mode, Port Connector Count Events & Auto-Reconnect in `apx-node` (Completed)
+
+* **Status:** Completed. Added `DTL_SV_BYTEARRAY` JSON array serialization (`[0..255]`) in the
+  `dtl_json` submodule (`feature/byte-array-support`); added `DTL_DV_ARRAY` integer-array packing
+  for fixed (`B[N]`) and dynamic (`B[N*]`) byte arrays in `apx_core/src/serializer.c` with unit
+  tests in `apx_core/test/testsuite_vm_serializer.c`; added `--ndjson`, `--reconnect`,
+  `--reconnect-initial-ms`, and `--reconnect-max-ms` to `app/apx_node/` with strict `stdout`/`stderr`
+  separation, mutex-serialized single-line JSON output (`connected`, `disconnected`, `reconnecting`,
+  `error`, `signal`, and APX/1.3 `port_count` events), and deadlock-free client teardown; added
+  multi-process integration tests in `tests/test_apx_node_ndjson_output.py`; and updated
+  `docs/apps/apx_node.rst`.
 
 Add a `--ndjson` CLI option to `apx-node` (`app/apx_node/`) that switches `stdout` into a strict, line-delimited JSON event stream for `pytest` harnesses and machine-readable tooling, while keeping default human-readable output unchanged when `--ndjson` is omitted.
 

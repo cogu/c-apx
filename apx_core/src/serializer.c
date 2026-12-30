@@ -992,7 +992,19 @@ static apx_error_t state_determine_array_length_from_value(apx_vm_write_state_t 
   {
   case DTL_DV_SCALAR:
     sv_type = dtl_sv_type(self->value.sv);
-    if (sv_type == DTL_SV_STR)
+    if (self->type_code == APX_TYPE_CODE_BYTE)
+    {
+      if (sv_type == DTL_SV_BYTEARRAY)
+      {
+        adt_bytearray_t const *tmp = dtl_sv_get_bytearray(self->value.sv);
+        self->array_len = adt_bytearray_length(tmp);
+      }
+      else
+      {
+        return APX_VALUE_TYPE_ERROR;
+      }
+    }
+    else if (sv_type == DTL_SV_STR)
     {
       bool ok = false;
       adt_str_t *tmp = dtl_sv_to_str(self->value.sv, &ok);
@@ -1709,32 +1721,78 @@ static apx_error_t serializer_pack_string(apx_vm_serializer_t *self)
 static apx_error_t serializer_pack_byte_array_internal(apx_vm_serializer_t *self)
 {
   assert(self->state != NULL);
-  if ((self->state->value_type != DTL_DV_SCALAR) || (dtl_sv_type(self->state->value.sv) != DTL_SV_BYTEARRAY))
-  {
-    return APX_VALUE_TYPE_ERROR;
-  }
   uint32_t const array_len = self->state->array_len;
-  adt_bytearray_t const *byte_array = dtl_sv_get_bytearray(self->state->value.sv);
-  assert(byte_array != NULL);
-  if ((self->state->dynamic_size_type == APX_SIZE_TYPE_NONE) && (array_len > 0u))
+  if (self->state->value_type == DTL_DV_SCALAR)
   {
-    if (array_len !=
-      adt_bytearray_length(byte_array)) // For non-dynamic arrays the length of the value must match exactly.
+    if (dtl_sv_type(self->state->value.sv) != DTL_SV_BYTEARRAY)
+    {
+      return APX_VALUE_TYPE_ERROR;
+    }
+    adt_bytearray_t const *byte_array = dtl_sv_get_bytearray(self->state->value.sv);
+    assert(byte_array != NULL);
+    if ((self->state->dynamic_size_type == APX_SIZE_TYPE_NONE) && (array_len > 0u))
+    {
+      if (array_len !=
+        adt_bytearray_length(byte_array)) // For non-dynamic arrays the length of the value must match exactly.
+      {
+        return APX_VALUE_LENGTH_ERROR;
+      }
+    }
+    if ((self->buffer.next + array_len) > self->buffer.end)
+    {
+      return APX_BUFFER_BOUNDARY_ERROR;
+    }
+    memcpy(self->buffer.next, adt_bytearray_data(byte_array), array_len);
+    self->buffer.next += array_len;
+    return APX_NO_ERROR;
+  }
+  if (self->state->value_type == DTL_DV_ARRAY)
+  {
+    dtl_av_t const *av = self->state->value.av;
+    assert(av != NULL);
+    int32_t const av_len = dtl_av_length(av);
+    if ((av_len < 0) ||
+      ((self->state->dynamic_size_type == APX_SIZE_TYPE_NONE) && (array_len > 0u) && (array_len != (uint32_t)av_len)))
     {
       return APX_VALUE_LENGTH_ERROR;
     }
-  }
-  apx_error_t retval = APX_NO_ERROR;
-  if ((self->buffer.next + array_len) <= self->buffer.end)
-  {
-    memcpy(self->buffer.next, adt_bytearray_data(byte_array), array_len);
+    if ((self->buffer.next + array_len) > self->buffer.end)
+    {
+      return APX_BUFFER_BOUNDARY_ERROR;
+    }
+    uint32_t i;
+    for (i = 0u; i < array_len; i++)
+    {
+      dtl_dv_t const *dv = dtl_av_value(av, (int32_t)i);
+      if ((dv == NULL) || (dtl_dv_type(dv) != DTL_DV_SCALAR))
+      {
+        return APX_VALUE_TYPE_ERROR;
+      }
+      dtl_sv_t const *sv = (dtl_sv_t const *)dv;
+      dtl_sv_type_id const sv_type = dtl_sv_type(sv);
+      if ((sv_type != DTL_SV_I32) && (sv_type != DTL_SV_U32) && (sv_type != DTL_SV_I64) && (sv_type != DTL_SV_U64))
+      {
+        return APX_VALUE_TYPE_ERROR;
+      }
+      bool ok = false;
+      uint32_t const val = dtl_sv_to_u32(sv, &ok);
+      if (!ok || (val > UINT8_MAX))
+      {
+        return APX_VALUE_RANGE_ERROR;
+      }
+    }
+    for (i = 0u; i < array_len; i++)
+    {
+      dtl_sv_t const *sv = (dtl_sv_t const *)dtl_av_value(av, (int32_t)i);
+      bool ok = false;
+      uint32_t const val = dtl_sv_to_u32(sv, &ok);
+      assert(ok && (val <= UINT8_MAX));
+      self->buffer.next[i] = (uint8_t)val;
+    }
     self->buffer.next += array_len;
+    return APX_NO_ERROR;
   }
-  else
-  {
-    retval = APX_BUFFER_BOUNDARY_ERROR;
-  }
-  return retval;
+  return APX_VALUE_TYPE_ERROR;
 }
 
 static void serializer_pop_state(apx_vm_serializer_t *self)

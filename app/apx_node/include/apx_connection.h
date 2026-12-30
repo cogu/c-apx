@@ -37,6 +37,8 @@ typedef struct apx_connection_tag
   adt_hash_t provide_port_lookup_table; // Key is provide port name, value is port instance (apx_port_instance_t*) (weak
                                         // references)
   MUTEX_T mutex;
+  MUTEX_T output_mutex;
+  bool ndjson_mode;
 } apx_connection_t;
 
 //////////////////////////////////////////////////////////////////////////////
@@ -50,6 +52,10 @@ apx_error_t apx_connection_create(apx_connection_t *self);
 void apx_connection_destroy(apx_connection_t *self);
 apx_connection_t *apx_connection_new(void);
 void apx_connection_delete(apx_connection_t *self);
+
+void apx_connection_set_ndjson_mode(apx_connection_t *self, bool enabled);
+bool apx_connection_is_ndjson_mode(apx_connection_t const *self);
+apx_error_t apx_connection_set_reconnect_config(apx_connection_t *self, apx_client_reconnect_config_t const *config);
 
 void apx_connection_disconnect(apx_connection_t *self);
 apx_error_t apx_connection_attach_node(apx_connection_t *self, adt_str_t *apx_definition);

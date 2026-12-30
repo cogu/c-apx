@@ -97,6 +97,12 @@ static bool m_no_bind = false;
 static bool m_no_signature = false;
 static bool m_compressed = false;
 static bool m_check = false;
+static bool m_ndjson = false;
+static bool m_reconnect = false;
+static bool m_reconnect_initial_ms_set = false;
+static bool m_reconnect_max_ms_set = false;
+static uint32_t m_reconnect_initial_ms = APX_CLIENT_RECONNECT_DEFAULT_INITIAL_DELAY_MS;
+static uint32_t m_reconnect_max_ms = APX_CLIENT_RECONNECT_DEFAULT_MAX_DELAY_MS;
 static bool m_display_help = false;
 static bool m_display_version = false;
 static bool m_use_tls = false;
@@ -158,6 +164,12 @@ int main(int argc, char **argv)
       retval = 1;
       goto SHUTDOWN;
     }
+    if ((m_reconnect_initial_ms_set || m_reconnect_max_ms_set) && !m_reconnect)
+    {
+      fprintf(stderr, "Error: --reconnect-initial-ms and --reconnect-max-ms require --reconnect\n");
+      retval = 1;
+      goto SHUTDOWN;
+    }
     if (m_display_version)
     {
       print_version();
@@ -170,8 +182,11 @@ int main(int argc, char **argv)
     {
       if (!m_display_version && !m_display_help)
       {
-        printf("Error: No definition file given\n");
-        print_usage(argv[0]);
+        fprintf(stderr, "Error: No definition file given\n");
+        if (!m_ndjson)
+        {
+          print_usage(argv[0]);
+        }
         retval = 1;
       }
     }
@@ -182,17 +197,58 @@ int main(int argc, char **argv)
     }
     else
     {
-      printf("Initializing APX connection...");
+      if (!m_ndjson)
+      {
+        printf("Initializing APX connection...");
+      }
       m_apx_connection = apx_connection_new();
       if (m_apx_connection != NULL)
       {
-        printf("OK\n");
+        apx_connection_set_ndjson_mode(m_apx_connection, m_ndjson);
+        if (!m_ndjson)
+        {
+          printf("OK\n");
+        }
       }
       else
       {
-        printf("Failed\n");
+        if (m_ndjson)
+        {
+          fprintf(stderr, "Error: Failed to initialize APX connection\n");
+        }
+        else
+        {
+          printf("Failed\n");
+        }
         retval = 1;
         goto SHUTDOWN;
+      }
+      if (m_reconnect)
+      {
+        apx_client_reconnect_config_t reconnect_cfg;
+        apx_client_reconnect_config_init(&reconnect_cfg);
+        reconnect_cfg.enabled = true;
+        reconnect_cfg.retry_initial_connect = true;
+        if (m_reconnect_initial_ms_set)
+        {
+          reconnect_cfg.initial_delay_ms = m_reconnect_initial_ms;
+        }
+        if (m_reconnect_max_ms_set)
+        {
+          reconnect_cfg.max_delay_ms = m_reconnect_max_ms;
+        }
+        if (m_reconnect_initial_ms_set && !m_reconnect_max_ms_set &&
+          (reconnect_cfg.initial_delay_ms > reconnect_cfg.max_delay_ms))
+        {
+          reconnect_cfg.max_delay_ms = reconnect_cfg.initial_delay_ms;
+        }
+        apx_error_t const reconnect_error = apx_connection_set_reconnect_config(m_apx_connection, &reconnect_cfg);
+        if (reconnect_error != APX_NO_ERROR)
+        {
+          fprintf(stderr, "Error: Invalid reconnect configuration: %s\n", apx_strerror(reconnect_error));
+          retval = 1;
+          goto SHUTDOWN;
+        }
       }
       if (m_compressed)
       {
@@ -231,7 +287,10 @@ int main(int argc, char **argv)
                 bytes_read == sizeof(signature_data))
               {
                 has_signature = true;
-                printf("Found signature: %s\n", adt_str_cstr(sig_path));
+                if (!m_ndjson)
+                {
+                  printf("Found signature: %s\n", adt_str_cstr(sig_path));
+                }
               }
             }
             adt_str_delete(sig_path);
@@ -249,7 +308,10 @@ int main(int argc, char **argv)
                   bytes_read == sizeof(signature_data))
                 {
                   has_signature = true;
-                  printf("Found signature: %s\n", adt_str_cstr(sig_path));
+                  if (!m_ndjson)
+                  {
+                    printf("Found signature: %s\n", adt_str_cstr(sig_path));
+                  }
                 }
               }
               adt_str_delete(sig_path);
@@ -257,7 +319,10 @@ int main(int argc, char **argv)
           }
         }
 
-        printf("Parsing %s (%d bytes)...", adt_str_cstr(def_path), adt_str_size(definition_str));
+        if (!m_ndjson)
+        {
+          printf("Parsing %s (%d bytes)...", adt_str_cstr(def_path), adt_str_size(definition_str));
+        }
         apx_error_t rc;
         if (has_signature)
         {
@@ -272,15 +337,21 @@ int main(int argc, char **argv)
         if (rc != APX_NO_ERROR)
         {
           int32_t errorLine = apx_connection_get_last_error_line(m_apx_connection);
-          printf("Failed\n");
+          if (!m_ndjson)
+          {
+            printf("Failed\n");
+          }
           print_parser_warnings_and_errors(m_apx_connection, adt_str_cstr(def_path), errorLine, rc);
           retval = 1;
           goto SHUTDOWN;
         }
-        printf("OK\n");
+        if (!m_ndjson)
+        {
+          printf("OK\n");
+        }
         print_parser_warnings_and_errors(m_apx_connection, adt_str_cstr(def_path), 0, APX_NO_ERROR);
         apx_node_instance_t *node_instance = apx_connection_get_last_attached_node(m_apx_connection);
-        if (node_instance != NULL)
+        if ((node_instance != NULL) && !m_ndjson)
         {
           apx_size_t const num_provide_ports = apx_node_instance_get_num_provide_ports(node_instance);
           apx_size_t const num_require_ports = apx_node_instance_get_num_require_ports(node_instance);
@@ -288,13 +359,17 @@ int main(int argc, char **argv)
             (int)num_provide_ports, (int)num_require_ports);
         }
       }
-      if (m_use_vsock)
+      if (!m_ndjson)
       {
-        printf("Connecting to APX server at vsock://%u:%u...", (unsigned int)m_vsock_cid, (unsigned int)m_vsock_port);
-      }
-      else
-      {
-        printf("Connecting to APX server at %s...", adt_str_cstr(m_connect_address));
+        if (m_use_vsock)
+        {
+          printf("Connecting to APX server at vsock://%u:%u...", (unsigned int)m_vsock_cid, (unsigned int)m_vsock_port);
+        }
+        else
+        {
+          printf("Connecting to APX server at %s...", adt_str_cstr(m_connect_address));
+        }
+        fflush(stdout);
       }
       apx_error_t rc = connect_to_apx_server();
       if (rc == APX_NO_ERROR)
@@ -302,30 +377,62 @@ int main(int argc, char **argv)
 #ifndef _WIN32
         sigset_t mask, oldmask;
 #endif
-        printf("OK\n");
+        if (!m_ndjson)
+        {
+          printf("OK\n");
+        }
         if (!m_no_bind)
         {
-          printf("Initializing JSON message server...");
+          if (!m_ndjson)
+          {
+            printf("Initializing JSON message server...");
+          }
           rc = init_json_message_server();
           if (rc == APX_NO_ERROR)
           {
-            printf("OK\n");
+            if (!m_ndjson)
+            {
+              printf("OK\n");
+            }
           }
           else
           {
-            printf("Failed (%d)\n", (int)rc);
+            if (m_ndjson)
+            {
+              fprintf(stderr, "Error: Failed to initialize JSON message server (%d)\n", (int)rc);
+            }
+            else
+            {
+              printf("Failed (%d)\n", (int)rc);
+            }
+            retval = 1;
             goto SHUTDOWN;
           }
-          printf("Starting JSON message server at \"%s\"...", adt_str_cstr(m_bind_address));
+          if (!m_ndjson)
+          {
+            printf("Starting JSON message server at \"%s\"...", adt_str_cstr(m_bind_address));
+          }
           rc = start_json_message_server();
           if (rc == APX_NO_ERROR)
           {
-            printf("OK\n");
+            if (!m_ndjson)
+            {
+              printf("OK\n");
+              fflush(stdout);
+            }
             m_messageServerRunning = true;
           }
           else
           {
-            printf("Failed (%d)\n", (int)rc);
+            if (m_ndjson)
+            {
+              fprintf(stderr, "Error: Failed to start JSON message server (%d)\n", (int)rc);
+            }
+            else
+            {
+              printf("Failed (%d)\n", (int)rc);
+            }
+            retval = 1;
             goto SHUTDOWN;
           }
         }
@@ -349,15 +456,25 @@ int main(int argc, char **argv)
       }
       else
       {
-        printf("Failed (%d)\n", (int)rc);
+        if (m_ndjson)
+        {
+          fprintf(stderr, "Error: Failed to connect to APX server (%d)\n", (int)rc);
+        }
+        else
+        {
+          printf("Failed (%d)\n", (int)rc);
+        }
         retval = 1;
       }
     }
   }
   else
   {
-    printf("Error parsing argument (%d)\n", (int)result);
-    print_usage(argv[0]);
+    fprintf(stderr, "Error parsing argument (%d)\n", (int)result);
+    if (!m_ndjson)
+    {
+      print_usage(argv[0]);
+    }
     retval = 1;
   }
 SHUTDOWN:
@@ -406,9 +523,29 @@ static argparse_result_t parse_endpoint_arg(
   return ARGPARSE_SUCCESS;
 }
 
+static argparse_result_t parse_positive_u32_arg(const char *value, uint32_t *out)
+{
+  if ((value == NULL) || (value[0] == '\0') || (value[0] == '-') || (out == NULL))
+  {
+    return ARGPARSE_VALUE_ERROR;
+  }
+  char *end = NULL;
+  unsigned long parsed = strtoul(value, &end, 10);
+  if ((end == value) || (*end != '\0') || (parsed == 0UL) || (parsed > UINT32_MAX))
+  {
+    return ARGPARSE_VALUE_ERROR;
+  }
+  *out = (uint32_t)parsed;
+  return ARGPARSE_SUCCESS;
+}
+
 static argparse_result_t argparse_cbk(const char *short_name, const char *long_name, const char *value)
 {
-  if (long_name != NULL && ((strcmp(long_name, "compressed") == 0) || (strcmp(long_name, "check") == 0)) &&
+  if (long_name != NULL &&
+    ((strcmp(long_name, "compressed") == 0) || (strcmp(long_name, "check") == 0) ||
+      (strcmp(long_name, "ndjson") == 0) || (strcmp(long_name, "reconnect") == 0) ||
+      (strcmp(long_name, "no-bind") == 0) || (strcmp(long_name, "no-signature") == 0) ||
+      (strcmp(long_name, "tls") == 0)) &&
     value != NULL)
   {
     return ARGPARSE_VALUE_ERROR;
@@ -435,7 +572,8 @@ static argparse_result_t argparse_cbk(const char *short_name, const char *long_n
     {
       if ((strcmp(long_name, "bind") == 0) || (strcmp(long_name, "connect") == 0) ||
         (strcmp(long_name, "ca-cert") == 0) || (strcmp(long_name, "client-cert") == 0) ||
-        (strcmp(long_name, "client-key") == 0) || (strcmp(long_name, "vsock") == 0))
+        (strcmp(long_name, "client-key") == 0) || (strcmp(long_name, "vsock") == 0) ||
+        (strcmp(long_name, "reconnect-initial-ms") == 0) || (strcmp(long_name, "reconnect-max-ms") == 0))
       {
         return ARGPARSE_NEED_VALUE;
       }
@@ -464,6 +602,14 @@ static argparse_result_t argparse_cbk(const char *short_name, const char *long_n
       else if (strcmp(long_name, "check") == 0)
       {
         m_check = true;
+      }
+      else if (strcmp(long_name, "ndjson") == 0)
+      {
+        m_ndjson = true;
+      }
+      else if (strcmp(long_name, "reconnect") == 0)
+      {
+        m_reconnect = true;
       }
       else if ((strcmp(long_name, "tls") == 0))
       {
@@ -522,6 +668,24 @@ static argparse_result_t argparse_cbk(const char *short_name, const char *long_n
       {
         return parse_endpoint_arg(
           value, &m_connect_resource_type, &m_connect_address, &m_connect_port, &m_connect_port_set);
+      }
+      else if (strcmp(long_name, "reconnect-initial-ms") == 0)
+      {
+        argparse_result_t const rc = parse_positive_u32_arg(value, &m_reconnect_initial_ms);
+        if (rc == ARGPARSE_SUCCESS)
+        {
+          m_reconnect_initial_ms_set = true;
+        }
+        return rc;
+      }
+      else if (strcmp(long_name, "reconnect-max-ms") == 0)
+      {
+        argparse_result_t const rc = parse_positive_u32_arg(value, &m_reconnect_max_ms);
+        if (rc == ARGPARSE_SUCCESS)
+        {
+          m_reconnect_max_ms_set = true;
+        }
+        return rc;
       }
       else if (strcmp(long_name, "vsock") == 0)
       {
@@ -660,7 +824,7 @@ static adt_str_t *read_definition_file(adt_str_t *path)
   adt_bytearray_t *definition_bytes = ifstream_util_readTextFile(adt_str_cstr(path));
   if (definition_bytes == NULL)
   {
-    printf("Failed to read text file: %s\n", adt_str_cstr(path));
+    fprintf(stderr, "Failed to read text file: %s\n", adt_str_cstr(path));
   }
   else
   {
@@ -668,7 +832,7 @@ static adt_str_t *read_definition_file(adt_str_t *path)
     adt_bytearray_delete(definition_bytes);
     if (str == NULL)
     {
-      printf("Failed to create string from bytearray\n");
+      fprintf(stderr, "Failed to create string from bytearray\n");
     }
     return str;
   }
@@ -681,6 +845,7 @@ static void print_usage(const char *arg0)
 {
   printf("%s [-b --bind bind_path] [--no-bind] "
          "[-c --connect connect_path] "
+         "[--ndjson] [--reconnect] [--reconnect-initial-ms <ms>] [--reconnect-max-ms <ms>] "
          "[--no-signature] [--compressed] [--check] "
          "[--tls] [--ca-cert ca_path] [--client-cert cert_path] [--client-key key_path] "
          "[--vsock <cid>:<port>] "
@@ -693,19 +858,25 @@ static void application_shutdown(void)
 {
   if (m_messageServerRunning)
   {
-    printf("Shutting down JSON message server...");
+    if (!m_ndjson)
+    {
+      printf("Shutting down JSON message server...");
+    }
     json_server_shutdown();
-    printf("OK\n");
+    if (!m_ndjson)
+    {
+      printf("OK\n");
+    }
   }
   if (m_apx_connection != NULL)
   {
-    if (!m_check)
+    if (!m_check && !m_ndjson)
     {
       printf("Closing APX connection...");
     }
     apx_connection_disconnect(m_apx_connection);
     apx_connection_delete(m_apx_connection);
-    if (!m_check)
+    if (!m_check && !m_ndjson)
     {
       printf("OK\n");
     }
@@ -754,11 +925,11 @@ static apx_error_t connect_to_apx_server(void)
   {
     if (m_use_tls)
     {
-      printf("Error: TLS over VSOCK is not supported\n");
+      fprintf(stderr, "Error: TLS over VSOCK is not supported\n");
       return APX_INVALID_ARGUMENT_ERROR;
     }
 #ifdef _WIN32
-    printf("Error: VSOCK not supported on Windows\n");
+    fprintf(stderr, "Error: VSOCK not supported on Windows\n");
     return APX_NOT_IMPLEMENTED_ERROR;
 #else
     return apx_connection_connect_vsock(m_apx_connection, m_vsock_cid, m_vsock_port);
@@ -768,21 +939,17 @@ static apx_error_t connect_to_apx_server(void)
 #if defined(MSOCKET_ENABLE_TLS)
   if (m_use_tls)
   {
-    const char *ip_addr = connect_address;
+    const char *host_addr = connect_address;
     if (m_connect_resource_type == MSOCKET_ENDPOINT_NAME)
     {
-      if ((strlen(connect_address) == 0) || (strcmp(connect_address, "localhost") == 0))
+      if (strlen(connect_address) == 0u)
       {
-        ip_addr = "127.0.0.1";
-      }
-      else
-      {
-        return APX_INVALID_ARGUMENT_ERROR;
+        host_addr = "127.0.0.1";
       }
     }
-    else if (m_connect_resource_type != MSOCKET_ENDPOINT_IPV4)
+    else if ((m_connect_resource_type != MSOCKET_ENDPOINT_IPV4) && (m_connect_resource_type != MSOCKET_ENDPOINT_IPV6))
     {
-      printf("Error: TLS connection requires IPv4 address or localhost\n");
+      fprintf(stderr, "Error: TLS connection requires a TCP host or IP address\n");
       return APX_INVALID_ARGUMENT_ERROR;
     }
 
@@ -827,14 +994,14 @@ static apx_error_t connect_to_apx_server(void)
         fprintf(stderr, "Error: No client certificate found\n");
       }
     }
-    apx_error_t rc = apx_connection_connect_tls(m_apx_connection, ip_addr, m_connect_port, &tls_config);
+    apx_error_t rc = apx_connection_connect_tls(m_apx_connection, host_addr, m_connect_port, &tls_config);
     msocket_tls_config_destroy(&tls_config);
     return rc;
   }
 #else
   if (m_use_tls)
   {
-    printf("Error: TLS support is not enabled in this build\n");
+    fprintf(stderr, "Error: TLS support is not enabled in this build\n");
     return APX_NOT_IMPLEMENTED_ERROR;
   }
 #endif
@@ -843,22 +1010,22 @@ static apx_error_t connect_to_apx_server(void)
   {
   case MSOCKET_ENDPOINT_UNKNOWN:
     return APX_INVALID_ARGUMENT_ERROR;
-  case MSOCKET_ENDPOINT_IPV4:
-    return apx_connection_connect_tcp(m_apx_connection, connect_address, m_connect_port);
+  case MSOCKET_ENDPOINT_IPV4: // fall-through
   case MSOCKET_ENDPOINT_IPV6:
-    return APX_NOT_IMPLEMENTED_ERROR;
+    return apx_connection_connect_tcp(m_apx_connection, connect_address, m_connect_port);
   case MSOCKET_ENDPOINT_FILE:
 #ifdef _WIN32
-    printf("UNIX domain sockets not supported in Windows\n");
+    fprintf(stderr, "UNIX domain sockets not supported in Windows\n");
     return APX_NOT_IMPLEMENTED_ERROR;
 #else
     return apx_connection_connect_unix(m_apx_connection, connect_address);
 #endif
   case MSOCKET_ENDPOINT_NAME:
-    if ((strlen(connect_address) == 0) || (strcmp(connect_address, "localhost") == 0))
+    if (strlen(connect_address) == 0u)
     {
       return apx_connection_connect_tcp(m_apx_connection, "127.0.0.1", m_connect_port);
     }
+    return apx_connection_connect_tcp(m_apx_connection, connect_address, m_connect_port);
   }
   return APX_INVALID_ARGUMENT_ERROR;
 }

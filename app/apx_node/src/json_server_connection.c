@@ -188,7 +188,16 @@ static void json_server_connection_process_hash_value(json_server_connection_t *
     }
     else if (result != APX_NO_ERROR)
     {
-      printf("Write failed on port '%s': %s\n", key, apx_strerror(result));
+      if ((self->apx_connection != NULL) && apx_connection_is_ndjson_mode(self->apx_connection))
+      {
+        fprintf(stderr, "Write failed on port '%s': %s\n", key, apx_strerror(result));
+        fflush(stderr);
+      }
+      else
+      {
+        printf("Write failed on port '%s': %s\n", key, apx_strerror(result));
+        fflush(stdout);
+      }
     }
     dv = dtl_hv_iter_next_cstr(hv, &key);
   }

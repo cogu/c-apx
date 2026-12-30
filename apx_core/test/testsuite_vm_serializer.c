@@ -101,6 +101,9 @@ static void test_pack_uint8_queued_element(CuTest *tc);
 static void test_pack_uint8_multiple_queued_elements(CuTest *tc);
 static void test_pack_record_inside_record__uint8_uint16__uint16_uint32(CuTest *tc);
 static void test_pack_array_of_record_uint16_uint8(CuTest *tc);
+static void test_pack_byte_array_from_av(CuTest *tc);
+static void test_pack_dynamic_byte_array_from_av(CuTest *tc);
+static void test_pack_byte_array_from_av_errors(CuTest *tc);
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE VARIABLES
@@ -182,6 +185,9 @@ CuSuite *testsuite_apx_vm_serializer(void)
   SUITE_ADD_TEST(suite, test_pack_uint8_multiple_queued_elements);
   SUITE_ADD_TEST(suite, test_pack_record_inside_record__uint8_uint16__uint16_uint32);
   SUITE_ADD_TEST(suite, test_pack_array_of_record_uint16_uint8);
+  SUITE_ADD_TEST(suite, test_pack_byte_array_from_av);
+  SUITE_ADD_TEST(suite, test_pack_dynamic_byte_array_from_av);
+  SUITE_ADD_TEST(suite, test_pack_byte_array_from_av_errors);
 
   return suite;
 }
@@ -1936,4 +1942,119 @@ static void test_pack_array_of_record_uint16_uint8(CuTest *tc)
 
   apx_vm_serializer_destroy(&sr);
   dtl_dec_ref(av);
+}
+
+static void test_pack_byte_array_from_av(CuTest *tc)
+{
+  apx_vm_serializer_t sr;
+  uint8_t buf[BYTE_SIZE * 4u];
+  uint32_t const array_length = 4u;
+  apx_size_type_t const dynamic_size_type = APX_SIZE_TYPE_NONE;
+  dtl_av_t *av = dtl_av_new();
+  apx_vm_serializer_create(&sr);
+  memset(buf, 0, sizeof(buf));
+
+  dtl_av_push(av, (dtl_dv_t *)dtl_sv_make_i32(0), false);
+  dtl_av_push(av, (dtl_dv_t *)dtl_sv_make_i32(102), false);
+  dtl_av_push(av, (dtl_dv_t *)dtl_sv_make_u32(255u), false);
+  dtl_av_push(av, (dtl_dv_t *)dtl_sv_make_i64(42), false);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_set_write_buffer(&sr, &buf[0], sizeof(buf)));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_set_value_av(&sr, av));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_pack_byte(&sr, array_length, dynamic_size_type));
+  CuAssertUIntEquals(tc, (unsigned int)sizeof(buf), (unsigned int)apx_vm_serializer_bytes_written(&sr));
+  CuAssertUIntEquals(tc, 0u, buf[0]);
+  CuAssertUIntEquals(tc, 102u, buf[1]);
+  CuAssertUIntEquals(tc, 255u, buf[2]);
+  CuAssertUIntEquals(tc, 42u, buf[3]);
+
+  apx_vm_serializer_destroy(&sr);
+  dtl_dec_ref(av);
+}
+
+static void test_pack_dynamic_byte_array_from_av(CuTest *tc)
+{
+  apx_vm_serializer_t sr;
+  uint8_t buf[UINT8_SIZE + BYTE_SIZE * 6u];
+  uint32_t const max_array_length = 6u;
+  apx_size_type_t const dynamic_size_type = APX_SIZE_TYPE_UINT8;
+  dtl_av_t *av = dtl_av_new();
+  apx_vm_serializer_create(&sr);
+  memset(buf, 0xFF, sizeof(buf));
+
+  // Empty array []
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_set_write_buffer(&sr, &buf[0], sizeof(buf)));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_set_value_av(&sr, av));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_pack_byte(&sr, max_array_length, dynamic_size_type));
+  CuAssertUIntEquals(tc, UINT8_SIZE, (unsigned int)apx_vm_serializer_bytes_written(&sr));
+  CuAssertUIntEquals(tc, 0u, buf[0]);
+
+  // Non-empty array [102, 97, 108]
+  dtl_av_push(av, (dtl_dv_t *)dtl_sv_make_i32(102), false);
+  dtl_av_push(av, (dtl_dv_t *)dtl_sv_make_i32(97), false);
+  dtl_av_push(av, (dtl_dv_t *)dtl_sv_make_i32(108), false);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_set_write_buffer(&sr, &buf[0], sizeof(buf)));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_set_value_av(&sr, av));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_pack_byte(&sr, max_array_length, dynamic_size_type));
+  CuAssertUIntEquals(tc, UINT8_SIZE + 3u, (unsigned int)apx_vm_serializer_bytes_written(&sr));
+  CuAssertUIntEquals(tc, 3u, buf[0]);
+  CuAssertUIntEquals(tc, 102u, buf[1]);
+  CuAssertUIntEquals(tc, 97u, buf[2]);
+  CuAssertUIntEquals(tc, 108u, buf[3]);
+
+  apx_vm_serializer_destroy(&sr);
+  dtl_dec_ref(av);
+}
+
+static void test_pack_byte_array_from_av_errors(CuTest *tc)
+{
+  apx_vm_serializer_t sr;
+  uint8_t buf[UINT8_SIZE + BYTE_SIZE * 4u];
+  apx_vm_serializer_create(&sr);
+
+  // Wrong fixed length
+  dtl_av_t *av_short = dtl_av_new();
+  dtl_av_push(av_short, (dtl_dv_t *)dtl_sv_make_i32(1), false);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_set_write_buffer(&sr, &buf[0], sizeof(buf)));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_set_value_av(&sr, av_short));
+  CuAssertIntEquals(tc, APX_VALUE_LENGTH_ERROR, apx_vm_serializer_pack_byte(&sr, 2u, APX_SIZE_TYPE_NONE));
+  CuAssertUIntEquals(tc, 0u, (unsigned int)apx_vm_serializer_bytes_written(&sr));
+  dtl_dec_ref(av_short);
+
+  // Out of range (> 255)
+  dtl_av_t *av_high = dtl_av_new();
+  dtl_av_push(av_high, (dtl_dv_t *)dtl_sv_make_i32(10), false);
+  dtl_av_push(av_high, (dtl_dv_t *)dtl_sv_make_i32(256), false);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_set_write_buffer(&sr, &buf[0], sizeof(buf)));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_set_value_av(&sr, av_high));
+  CuAssertIntEquals(tc, APX_VALUE_RANGE_ERROR, apx_vm_serializer_pack_byte(&sr, 2u, APX_SIZE_TYPE_NONE));
+  CuAssertUIntEquals(tc, 0u, (unsigned int)apx_vm_serializer_bytes_written(&sr));
+  dtl_dec_ref(av_high);
+
+  // Negative value
+  dtl_av_t *av_neg = dtl_av_new();
+  dtl_av_push(av_neg, (dtl_dv_t *)dtl_sv_make_i32(-1), false);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_set_write_buffer(&sr, &buf[0], sizeof(buf)));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_set_value_av(&sr, av_neg));
+  CuAssertIntEquals(tc, APX_VALUE_RANGE_ERROR, apx_vm_serializer_pack_byte(&sr, 1u, APX_SIZE_TYPE_NONE));
+  CuAssertUIntEquals(tc, 0u, (unsigned int)apx_vm_serializer_bytes_written(&sr));
+  dtl_dec_ref(av_neg);
+
+  // Boolean rejected
+  dtl_av_t *av_bool = dtl_av_new();
+  dtl_av_push(av_bool, (dtl_dv_t *)dtl_sv_make_bool(true), false);
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_set_write_buffer(&sr, &buf[0], sizeof(buf)));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_set_value_av(&sr, av_bool));
+  CuAssertIntEquals(tc, APX_VALUE_TYPE_ERROR, apx_vm_serializer_pack_byte(&sr, 1u, APX_SIZE_TYPE_NONE));
+  CuAssertUIntEquals(tc, 0u, (unsigned int)apx_vm_serializer_bytes_written(&sr));
+  dtl_dec_ref(av_bool);
+
+  // String scalar rejected on dynamic byte array
+  dtl_sv_t *sv_str = dtl_sv_make_cstr("");
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_set_write_buffer(&sr, &buf[0], sizeof(buf)));
+  CuAssertIntEquals(tc, APX_NO_ERROR, apx_vm_serializer_set_value_sv(&sr, sv_str));
+  CuAssertIntEquals(tc, APX_VALUE_TYPE_ERROR, apx_vm_serializer_pack_byte(&sr, 4u, APX_SIZE_TYPE_UINT8));
+  CuAssertUIntEquals(tc, 0u, (unsigned int)apx_vm_serializer_bytes_written(&sr));
+  dtl_dec_ref(sv_str);
+
+  apx_vm_serializer_destroy(&sr);
 }

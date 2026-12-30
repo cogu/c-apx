@@ -20,6 +20,7 @@
 #include "dtl_json.h"
 #include <assert.h>
 #include <malloc.h>
+#include <stdio.h>
 #include <string.h>
 #if defined(MSOCKET_ENABLE_TLS)
 # include "msocket_tls.h"
@@ -30,10 +31,19 @@
 //////////////////////////////////////////////////////////////////////////////
 static void apx_connection_on_connect(void *arg, apx_client_connection_t *client_connection);
 static void apx_connection_on_disconnect(void *arg, apx_client_connection_t *client_connection);
+static void apx_connection_on_reconnecting(void *arg, uint32_t attempt, uint32_t delay_ms);
 static void apx_connection_on_error(
   void *arg, apx_client_connection_t *client_connection, apx_error_t error_code, char const *name);
 static void apx_connection_on_require_port_write(
-  void *arg, struct apx_port_instance_tag *port_instance, uint8_t const *data, apx_size_t size);
+  void *arg, apx_port_instance_t *port_instance, uint8_t const *data, apx_size_t size);
+static void apx_connection_on_provide_port_count_change(
+  void *arg, apx_port_instance_t *port_instance, apx_port_count_t count);
+static void apx_connection_on_require_port_count_change(
+  void *arg, apx_port_instance_t *port_instance, apx_port_count_t count);
+static void apx_connection_emit_ndjson_line(apx_connection_t *self, char const *line);
+static adt_str_t *apx_connection_json_encode_cstr(char const *str);
+static void apx_connection_emit_port_count(
+  apx_connection_t *self, apx_port_instance_t *port_instance, char const *direction, apx_port_count_t count);
 static apx_error_t apx_connection_prepare_provide_ports(apx_connection_t *self, apx_node_instance_t *node_instance);
 
 //////////////////////////////////////////////////////////////////////////////
@@ -58,15 +68,20 @@ apx_error_t apx_connection_create(apx_connection_t *self)
     {
       return APX_MEM_ERROR;
     }
+    self->ndjson_mode = false;
+    adt_hash_create(&self->provide_port_lookup_table, NULL);
+    MUTEX_INIT(self->mutex);
+    MUTEX_INIT(self->output_mutex);
     memset(&listener, 0, sizeof(listener));
     listener.arg = (void *)self;
     listener.connected = apx_connection_on_connect;
     listener.disconnected = apx_connection_on_disconnect;
+    listener.reconnecting = apx_connection_on_reconnecting;
     listener.error_notify = apx_connection_on_error;
     listener.require_port_write = apx_connection_on_require_port_write;
+    listener.provide_port_count_change = apx_connection_on_provide_port_count_change;
+    listener.require_port_count_change = apx_connection_on_require_port_count_change;
     apx_client_register_event_listener(self->client, &listener);
-    adt_hash_create(&self->provide_port_lookup_table, NULL);
-    MUTEX_INIT(self->mutex);
     return APX_NO_ERROR;
   }
   return APX_INVALID_ARGUMENT_ERROR;
@@ -76,14 +91,16 @@ void apx_connection_destroy(apx_connection_t *self)
 {
   if (self != NULL)
   {
-    MUTEX_LOCK(self->mutex);
     if (self->client != NULL)
     {
       apx_client_delete(self->client);
+      self->client = NULL;
     }
+    MUTEX_LOCK(self->mutex);
     adt_hash_destroy(&self->provide_port_lookup_table);
     MUTEX_UNLOCK(self->mutex);
     MUTEX_DESTROY(self->mutex);
+    MUTEX_DESTROY(self->output_mutex);
   }
 }
 
@@ -109,6 +126,32 @@ void apx_connection_delete(apx_connection_t *self)
     apx_connection_destroy(self);
     free(self);
   }
+}
+
+void apx_connection_set_ndjson_mode(apx_connection_t *self, bool enabled)
+{
+  if (self != NULL)
+  {
+    self->ndjson_mode = enabled;
+  }
+}
+
+bool apx_connection_is_ndjson_mode(apx_connection_t const *self)
+{
+  if (self != NULL)
+  {
+    return self->ndjson_mode;
+  }
+  return false;
+}
+
+apx_error_t apx_connection_set_reconnect_config(apx_connection_t *self, apx_client_reconnect_config_t const *config)
+{
+  if (self != NULL)
+  {
+    return apx_client_set_reconnect_config(self->client, config);
+  }
+  return APX_INVALID_ARGUMENT_ERROR;
 }
 
 void apx_connection_disconnect(apx_connection_t *self)
@@ -311,37 +354,195 @@ apx_error_t apx_connection_write_provide_port_data(
 // PRIVATE FUNCTIONS
 //////////////////////////////////////////////////////////////////////////////
 
+static void apx_connection_emit_ndjson_line(apx_connection_t *self, char const *line)
+{
+  assert(self != NULL);
+  assert(line != NULL);
+  MUTEX_LOCK(self->output_mutex);
+  fputs(line, stdout);
+  fputc('\n', stdout);
+  fflush(stdout);
+  MUTEX_UNLOCK(self->output_mutex);
+}
+
+static adt_str_t *apx_connection_json_encode_cstr(char const *str)
+{
+  dtl_sv_t *sv = dtl_sv_make_cstr((str != NULL) ? str : "");
+  if (sv == NULL)
+  {
+    return NULL;
+  }
+  adt_str_t *encoded = dtl_json_dumps((dtl_dv_t *)sv, 0, false);
+  dtl_dec_ref(sv);
+  return encoded;
+}
+
+static void apx_connection_emit_port_count(
+  apx_connection_t *self, apx_port_instance_t *port_instance, char const *direction, apx_port_count_t count)
+{
+  if ((self == NULL) || (!self->ndjson_mode) || (port_instance == NULL) || (direction == NULL))
+  {
+    return;
+  }
+  apx_node_instance_t *node_instance = apx_port_instance_parent(port_instance);
+  char const *node_name = (node_instance != NULL) ? apx_node_instance_get_name(node_instance) : "";
+  char const *port_name = apx_port_instance_name(port_instance);
+  if (port_name == NULL)
+  {
+    return;
+  }
+  adt_str_t *encoded_node = apx_connection_json_encode_cstr(node_name);
+  adt_str_t *encoded_port = apx_connection_json_encode_cstr(port_name);
+  if ((encoded_node != NULL) && (encoded_port != NULL))
+  {
+    adt_str_t line;
+    adt_str_create(&line);
+    char count_buf[32];
+    (void)snprintf(count_buf, sizeof(count_buf), "%u", (unsigned int)count);
+    adt_str_append_cstr(&line, "{\"event\":\"port_count\",\"node\":");
+    adt_str_append(&line, encoded_node);
+    adt_str_append_cstr(&line, ",\"port\":");
+    adt_str_append(&line, encoded_port);
+    adt_str_append_cstr(&line, ",\"direction\":\"");
+    adt_str_append_cstr(&line, direction);
+    adt_str_append_cstr(&line, "\",\"count\":");
+    adt_str_append_cstr(&line, count_buf);
+    adt_str_append_cstr(&line, "}");
+    apx_connection_emit_ndjson_line(self, adt_str_cstr(&line));
+    adt_str_destroy(&line);
+  }
+  if (encoded_node != NULL)
+  {
+    adt_str_delete(encoded_node);
+  }
+  if (encoded_port != NULL)
+  {
+    adt_str_delete(encoded_port);
+  }
+}
+
 static void apx_connection_on_connect(void *arg, apx_client_connection_t *client_connection)
 {
-  (void)arg;
+  apx_connection_t *self = (apx_connection_t *)arg;
   (void)client_connection;
-  printf("[APX-CONNECTION] connected to APX server\n");
+  if (self == NULL)
+  {
+    return;
+  }
+  if (self->ndjson_mode)
+  {
+    apx_connection_emit_ndjson_line(self, "{\"event\":\"connected\"}");
+  }
+  else
+  {
+    MUTEX_LOCK(self->output_mutex);
+    printf("[APX-CONNECTION] connected to APX server\n");
+    fflush(stdout);
+    MUTEX_UNLOCK(self->output_mutex);
+  }
 }
 
 static void apx_connection_on_disconnect(void *arg, apx_client_connection_t *client_connection)
 {
-  (void)arg;
+  apx_connection_t *self = (apx_connection_t *)arg;
   (void)client_connection;
-  printf("[APX-CONNECTION] Disconnected from APX server\n");
+  if (self == NULL)
+  {
+    return;
+  }
+  if (self->ndjson_mode)
+  {
+    apx_connection_emit_ndjson_line(self, "{\"event\":\"disconnected\"}");
+  }
+  else
+  {
+    MUTEX_LOCK(self->output_mutex);
+    printf("[APX-CONNECTION] Disconnected from APX server\n");
+    fflush(stdout);
+    MUTEX_UNLOCK(self->output_mutex);
+  }
+}
+
+static void apx_connection_on_reconnecting(void *arg, uint32_t attempt, uint32_t delay_ms)
+{
+  apx_connection_t *self = (apx_connection_t *)arg;
+  if (self == NULL)
+  {
+    return;
+  }
+  if (self->ndjson_mode)
+  {
+    char line[128];
+    (void)snprintf(line, sizeof(line), "{\"event\":\"reconnecting\",\"attempt\":%u,\"delay_ms\":%u}",
+      (unsigned int)attempt, (unsigned int)delay_ms);
+    apx_connection_emit_ndjson_line(self, line);
+  }
+  else
+  {
+    MUTEX_LOCK(self->output_mutex);
+    printf("[APX-CONNECTION] Reconnecting (attempt=%u, delay=%u ms)\n", (unsigned int)attempt, (unsigned int)delay_ms);
+    fflush(stdout);
+    MUTEX_UNLOCK(self->output_mutex);
+  }
 }
 
 static void apx_connection_on_error(
   void *arg, apx_client_connection_t *client_connection, apx_error_t error_code, char const *name)
 {
-  (void)arg;
+  apx_connection_t *self = (apx_connection_t *)arg;
   (void)client_connection;
-  if (name != NULL && strlen(name) > 0)
+  if (self == NULL)
   {
-    printf("[APX-CONNECTION] Server error for node '%s': %s (%d)\n", name, apx_strerror(error_code), (int)error_code);
+    return;
+  }
+  if (self->ndjson_mode)
+  {
+    adt_str_t *encoded_msg = apx_connection_json_encode_cstr(apx_strerror(error_code));
+    if (encoded_msg != NULL)
+    {
+      adt_str_t line;
+      adt_str_create(&line);
+      char code_buf[32];
+      (void)snprintf(code_buf, sizeof(code_buf), "%d", (int)error_code);
+      adt_str_append_cstr(&line, "{\"event\":\"error\"");
+      if ((name != NULL) && (name[0] != '\0'))
+      {
+        adt_str_t *encoded_name = apx_connection_json_encode_cstr(name);
+        if (encoded_name != NULL)
+        {
+          adt_str_append_cstr(&line, ",\"node\":");
+          adt_str_append(&line, encoded_name);
+          adt_str_delete(encoded_name);
+        }
+      }
+      adt_str_append_cstr(&line, ",\"code\":");
+      adt_str_append_cstr(&line, code_buf);
+      adt_str_append_cstr(&line, ",\"message\":");
+      adt_str_append(&line, encoded_msg);
+      adt_str_append_cstr(&line, "}");
+      apx_connection_emit_ndjson_line(self, adt_str_cstr(&line));
+      adt_str_destroy(&line);
+      adt_str_delete(encoded_msg);
+    }
   }
   else
   {
-    printf("[APX-CONNECTION] Server error: %s (%d)\n", apx_strerror(error_code), (int)error_code);
+    MUTEX_LOCK(self->output_mutex);
+    if ((name != NULL) && (strlen(name) > 0u))
+    {
+      printf("[APX-CONNECTION] Server error for node '%s': %s (%d)\n", name, apx_strerror(error_code), (int)error_code);
+    }
+    else
+    {
+      printf("[APX-CONNECTION] Server error: %s (%d)\n", apx_strerror(error_code), (int)error_code);
+    }
+    fflush(stdout);
+    MUTEX_UNLOCK(self->output_mutex);
   }
 }
 
 static void apx_connection_on_require_port_write(
-  void *arg, struct apx_port_instance_tag *port_instance, uint8_t const *data, apx_size_t size)
+  void *arg, apx_port_instance_t *port_instance, uint8_t const *data, apx_size_t size)
 {
   apx_connection_t *self = (apx_connection_t *)arg;
   (void)data;
@@ -350,16 +551,25 @@ static void apx_connection_on_require_port_write(
   {
     apx_error_t result;
     char const *port_name;
+    char const *node_name = "";
     dtl_dv_t *dv = NULL;
     MUTEX_LOCK(self->mutex);
     apx_node_instance_t *node_instance = apx_port_instance_parent(port_instance);
-    if ((node_instance != NULL) && apx_node_instance_has_require_port_count_data(node_instance))
+    if (node_instance != NULL)
     {
-      apx_port_count_t const port_count = apx_port_instance_connection_count(port_instance);
-      if (port_count == 0u)
+      if (apx_node_instance_has_require_port_count_data(node_instance))
       {
-        MUTEX_UNLOCK(self->mutex);
-        return;
+        apx_port_count_t const port_count = apx_port_instance_connection_count(port_instance);
+        if (port_count == 0u)
+        {
+          MUTEX_UNLOCK(self->mutex);
+          return;
+        }
+      }
+      char const *name = apx_node_instance_get_name(node_instance);
+      if (name != NULL)
+      {
+        node_name = name;
       }
     }
     port_name = apx_port_instance_name(port_instance);
@@ -367,7 +577,18 @@ static void apx_connection_on_require_port_write(
     MUTEX_UNLOCK(self->mutex);
     if (result != APX_NO_ERROR)
     {
-      printf("apx_client_read_port_data failed with error code %d\n", (int)result);
+      if (self->ndjson_mode)
+      {
+        fprintf(stderr, "apx_client_read_port_data failed with error code %d\n", (int)result);
+        fflush(stderr);
+      }
+      else
+      {
+        MUTEX_LOCK(self->output_mutex);
+        printf("apx_client_read_port_data failed with error code %d\n", (int)result);
+        fflush(stdout);
+        MUTEX_UNLOCK(self->output_mutex);
+      }
       return;
     }
     if ((dv != NULL) && (port_name != NULL))
@@ -375,8 +596,40 @@ static void apx_connection_on_require_port_write(
       adt_str_t *value = dtl_json_dumps(dv, 0, false);
       if (value != NULL)
       {
-        printf("\"%s\": %s\n", port_name, adt_str_cstr(value));
-        fflush(stdout);
+        if (self->ndjson_mode)
+        {
+          adt_str_t *encoded_node = apx_connection_json_encode_cstr(node_name);
+          adt_str_t *encoded_port = apx_connection_json_encode_cstr(port_name);
+          if ((encoded_node != NULL) && (encoded_port != NULL))
+          {
+            adt_str_t line;
+            adt_str_create(&line);
+            adt_str_append_cstr(&line, "{\"event\":\"signal\",\"node\":");
+            adt_str_append(&line, encoded_node);
+            adt_str_append_cstr(&line, ",\"port\":");
+            adt_str_append(&line, encoded_port);
+            adt_str_append_cstr(&line, ",\"value\":");
+            adt_str_append(&line, value);
+            adt_str_append_cstr(&line, "}");
+            apx_connection_emit_ndjson_line(self, adt_str_cstr(&line));
+            adt_str_destroy(&line);
+          }
+          if (encoded_node != NULL)
+          {
+            adt_str_delete(encoded_node);
+          }
+          if (encoded_port != NULL)
+          {
+            adt_str_delete(encoded_port);
+          }
+        }
+        else
+        {
+          MUTEX_LOCK(self->output_mutex);
+          printf("\"%s\": %s\n", port_name, adt_str_cstr(value));
+          fflush(stdout);
+          MUTEX_UNLOCK(self->output_mutex);
+        }
         adt_str_delete(value);
       }
     }
@@ -385,6 +638,18 @@ static void apx_connection_on_require_port_write(
       dtl_dec_ref(dv);
     }
   }
+}
+
+static void apx_connection_on_provide_port_count_change(
+  void *arg, apx_port_instance_t *port_instance, apx_port_count_t count)
+{
+  apx_connection_emit_port_count((apx_connection_t *)arg, port_instance, "provide", count);
+}
+
+static void apx_connection_on_require_port_count_change(
+  void *arg, apx_port_instance_t *port_instance, apx_port_count_t count)
+{
+  apx_connection_emit_port_count((apx_connection_t *)arg, port_instance, "require", count);
 }
 
 static apx_error_t apx_connection_prepare_provide_ports(apx_connection_t *self, apx_node_instance_t *node_instance)
