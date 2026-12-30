@@ -7,6 +7,7 @@ These guides explain how to build software using the ``c-apx`` C library, from e
    :maxdepth: 2
 
    c_client
+   static_client_py_apx
    server_programming
 
 Guides Overview
@@ -19,6 +20,8 @@ Guides Overview
    * - Guide
      - Description
    * - :doc:`c_client`
-     - How to write an APX client in C: client lifecycle, building nodes from APX IDL definitions, registering client event listeners (``connected``, ``disconnected``, ``require_port_write``), connecting over UNIX/TCP/TLS/VSOCK, and reading/writing port data.
+     - How to write a dynamic APX client in C or C++: standalone ``apx::apx_core`` installation, ``apx/apx.h``, unified ``apx_client_connect()``, auto-reconnect, typed port helpers, and ``.cin``/``.cout`` port counts.
+   * - :doc:`static_client_py_apx`
+     - End-to-end guide to generating static C99 APX nodes with ``py-apx`` (``apx-gen``), linking against standalone ``c-apx`` (CMake / ``pkg-config``), handling ``.cin``/``.cout``, build-time signing & compression, and AUTOSAR R23-11 SWCs.
    * - :doc:`server_programming`
      - How to program the APX server in C: server lifecycle, registering server and connection event listeners (``new_connection``, ``file_published``, logging), and authoring custom server extensions.

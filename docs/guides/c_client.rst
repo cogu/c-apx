@@ -1,66 +1,136 @@
-Writing an APX Client in C
-==========================
+Writing an APX Client in C and C++
+==================================
 
-This guide walks through creating an APX client application in C using ``apx_client_t``. An APX client instantiates one or more virtual nodes defined by APX IDL definitions, publishes provide-ports, subscribes to require-ports, and exchanges data with an :doc:`../apps/apx_server` daemon over streaming sockets.
+This guide walks through creating a dynamic APX client application in C99 or C++17 using
+``apx_client_t`` from ``apx_core``. A dynamic APX client parses one or more APX IDL node
+definitions at runtime, compiles them into compact bytecode programs executed by the APX Virtual
+Machine, and exchanges signals with an :doc:`../apps/apx_server` daemon.
+
+.. tip::
+
+   Want compile-time typed C APIs with zero runtime parser/VM overhead (including AUTOSAR R23-11
+   SWC workflows)? See :doc:`static_client_py_apx`.
+
+Installing & Linking ``apx_core``
+---------------------------------
+
+You can consume ``apx_core`` as an installed standalone library, via ``add_subdirectory()`` /
+``FetchContent``, or via ``pkg-config``.
+
+Standalone Library Install
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Build and install only ``apx_core`` (static libraries by default; pass ``-DBUILD_SHARED_LIBS=ON``
+on Linux for ``.so`` libraries):
+
+.. code-block:: bash
+
+   cmake -S . -B build-lib -GNinja -DCMAKE_BUILD_TYPE=Release \
+     -DAPX_BUILD_APPS=OFF -DAPX_BUILD_SERVER=OFF -DAPX_BUILD_EXAMPLES=OFF \
+     -DCMAKE_INSTALL_PREFIX=/usr/local
+   cmake --build build-lib
+   sudo cmake --install build-lib
+
+CMake Consumer (``find_package`` or ``add_subdirectory``)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+All public client headers include ``extern "C"`` guards, so both C99 and C++17 targets link the
+same ``apx::apx_core`` target:
+
+.. code-block:: cmake
+
+   cmake_minimum_required(VERSION 3.28)
+   project(my_apx_client LANGUAGES C) # or CXX
+   set(CMAKE_C_STANDARD 99)
+
+   find_package(apx 0.5 REQUIRED)
+   # Alternatively, embed c-apx directly:
+   # add_subdirectory(third_party/c-apx)
+
+   add_executable(my_client main.c)
+   target_link_libraries(my_client PRIVATE apx::apx_core)
+
+Non-CMake Linux Builds (``pkg-config``)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: bash
+
+   cc -std=c99 main.c $(pkg-config --cflags --libs apx_core) -o my_client
 
 Overview of Client Workflow
 ---------------------------
 
 An APX client typically follows this lifecycle:
 
-1. **Instantiate the client**: Create the ``apx_client_t`` container.
-2. **Register event listeners**: Attach callbacks for connection state changes, incoming signal updates, and errors.
-3. **Build the node**: Parse an APX IDL node definition text or file to register provide and require ports.
-4. **Connect to server**: Connect to ``apx-server`` over a UNIX domain socket, TCP/IP, TLS, or Linux VSOCK.
-5. **Exchange signals**: Write provide-port updates to send data to other nodes, and process incoming require-port writes in the registered callback.
-6. **Disconnect and cleanup**: Tear down connections and free resources.
+1. **Instantiate the client**: Allocate an ``apx_client_t`` via ``apx_client_new()``.
+2. **Optional auto-reconnect**: Configure ``apx_client_reconnect_config_t`` if the client should
+   automatically reconnect across server restarts.
+3. **Register event listeners**: Attach callbacks for connection lifecycle, reconnect attempts,
+   incoming require-port writes, ``.cin``/``.cout`` port connection counts, and server errors.
+4. **Build or attach nodes**: Load APX IDL definitions from memory (``apx_client_build_node()``),
+   from disk (``apx_client_build_node_from_file()``), or attach compiled static nodes
+   (``apx_client_attach_static_node()``).
+5. **Connect to server**: Call ``apx_client_connect()`` (or ``apx_client_connect_tls_endpoint()``)
+   and optionally block until ready with ``apx_client_wait_connected()``.
+6. **Exchange signals**: Read and write signals using the typed helpers (``bool``, integers,
+   C-strings, byte arrays) or ``dtl_dv_t`` containers for composite records and arrays.
+7. **Disconnect and cleanup**: Call ``apx_client_disconnect()`` and ``apx_client_delete()``.
 
 Step-by-Step Implementation
 ---------------------------
 
-1. Including Headers & Client Creation
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+1. Including Headers & Creating the Client
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Include ``apx/client.h`` and allocate the client object:
+Include the self-sufficient umbrella header ``apx/apx.h``:
 
 .. code-block:: c
 
-   #include "apx/client.h"
-   #include "apx/event_listener.h"
-   #include "dtl_sv.h"
+   #include "apx/apx.h"
+   #include <stdio.h>
+   #include <string.h>
 
    apx_client_t *client = apx_client_new();
    if (client == NULL)
    {
-       /* Handle memory allocation error */
+       /* Handle allocation failure */
    }
 
 2. Implementing Event Listeners
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Client applications receive asynchronous events via the ``apx_client_event_listener_t`` structure:
+Client applications receive asynchronous notifications via ``apx_client_event_listener_t``:
 
 .. list-table::
    :header-rows: 1
-   :widths: 25 35 40
+   :widths: 26 36 38
 
    * - Callback
      - Signature
      - Trigger Condition
    * - ``connected``
      - ``void (*)(void *arg, apx_client_connection_t *conn)``
-     - Invoked when the transport connection is established and the initial APX protocol handshake succeeds.
+     - Transport connected and APX greeting handshake accepted.
    * - ``disconnected``
      - ``void (*)(void *arg, apx_client_connection_t *conn)``
-     - Invoked when the connection to the server is closed or lost.
+     - Server connection closed or lost (all ``.cin``/``.cout`` counts reset to ``0`` first).
+   * - ``reconnecting``
+     - ``void (*)(void *arg, uint32_t attempt, uint32_t delay_ms)``
+     - Auto-reconnect is enabled and scheduling retry ``attempt`` after ``delay_ms``.
    * - ``require_port_write``
-     - ``void (*)(void *arg, apx_port_instance_t *port_instance, uint8_t const *data, apx_size_t size)``
-     - Invoked whenever the APX server routes updated signal data to a require-port on an attached node.
+     - ``void (*)(void *arg, apx_port_instance_t *port, uint8_t const *data, apx_size_t size)``
+     - Server routed updated signal data to a require-port on a dynamic node.
+   * - ``provide_port_count_change``
+     - ``void (*)(void *arg, apx_port_instance_t *port, apx_port_count_t count)``
+     - Number of connected consumers (``.cout``) changed on a dynamic provide-port.
+   * - ``require_port_count_change``
+     - ``void (*)(void *arg, apx_port_instance_t *port, apx_port_count_t count)``
+     - Number of connected providers (``.cin``) changed on a dynamic require-port.
    * - ``error_notify``
-     - ``void (*)(void *arg, apx_client_connection_t *conn, apx_error_t error_code, const char *name)``
-     - Invoked when a protocol, parse, or transmission error occurs.
+     - ``void (*)(void *arg, apx_client_connection_t *conn, apx_error_t error_code, char const *name)``
+     - Server NACK, signature verification failure, or protocol error occurred.
 
-Define callback functions and register the listener table with the client:
+Register the listener table with the client:
 
 .. code-block:: c
 
@@ -78,51 +148,73 @@ Define callback functions and register the listener table with the client:
        printf("[CLIENT] Disconnected from APX server\n");
    }
 
-   static void on_require_port_write(void *arg, apx_port_instance_t *port, uint8_t const *data, apx_size_t size)
+   static void on_client_reconnecting(void *arg, uint32_t attempt, uint32_t delay_ms)
    {
        (void)arg;
-       const char *port_name = apx_port_instance_get_name(port);
-       printf("[SIGNAL IN] Port '%s' updated (%u bytes)\n", port_name, (unsigned)size);
+       printf("[CLIENT] Reconnecting (attempt=%u, delay=%u ms)\n",
+              (unsigned int)attempt, (unsigned int)delay_ms);
+   }
+
+   static void on_require_port_count_change(void *arg, apx_port_instance_t *port, apx_port_count_t count)
+   {
+       (void)arg;
+       printf("[CLIENT] Providers for '%s' = %u\n",
+              apx_port_instance_get_name(port), (unsigned int)count);
    }
 
    apx_client_event_listener_t listener;
    memset(&listener, 0, sizeof(listener));
+   listener.arg = &app_ctx;
    listener.connected = on_client_connected;
    listener.disconnected = on_client_disconnected;
+   listener.reconnecting = on_client_reconnecting;
    listener.require_port_write = on_require_port_write;
+   listener.require_port_count_change = on_require_port_count_change;
 
    apx_client_register_event_listener(client, &listener);
 
 .. note::
 
-   Callbacks are executed on internal worker threads. Do not perform blocking operations or acquire client mutexes in a way that could cause deadlocks.
+   Callbacks execute on internal worker threads without internal client locks held, so calling
+   ``apx_client_read_port_data_*()``, ``apx_client_write_port_data_*()``, or
+   ``apx_client_get_port_connection_count()`` from inside a callback is deadlock-free. Avoid long
+   blocking operations inside callbacks.
 
-3. Attaching an APX Node Definition
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+3. Building Dynamic Nodes (Inline String or ``.apx`` File)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Compile an APX IDL specification into the client runtime:
+Build a node directly from an inline APX IDL v1.3 string:
 
 .. code-block:: c
 
-   const char *node_def =
+   char const *node_def =
        "APX/1.3\n"
-       "N\"VehicleNode\"\n"
-       "P\"VehicleSpeed\"S:=0\n"
-       "R\"IsVehicleMoving\"b:=0\n";
+       "N\"SimpleClient\"\n"
+       "P\"IsVehicleMoving\"b:=false\n"
+       "R\"VehicleSpeed\"S:=0\n";
 
    apx_error_t rc = apx_client_build_node(client, node_def);
    if (rc != APX_NO_ERROR)
    {
-       fprintf(stderr, "Failed to compile node definition: error %d\n", (int)rc);
+       fprintf(stderr, "Parse error on line %d: %s\n",
+               (int)apx_client_get_error_line(client), apx_strerror(rc));
        apx_client_delete(client);
        return 1;
    }
 
-Optional Definition Compression
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Or load an ``.apx`` file from disk with ``apx_client_build_node_from_file()``. If an adjacent
+64-byte ECDSA P-256 signature file exists (``<path>.sig`` or ``<stem>.sig``), it is attached
+automatically:
 
-Definition transfer is uncompressed by default. To enable it, configure the
-client before building the affected nodes:
+.. code-block:: c
+
+   apx_error_t rc = apx_client_build_node_from_file(client, "nodes/VehicleNode.apx");
+
+Optional Definition Compression
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Definition transfer is uncompressed by default. To enable zlib/miniz compression for subsequently
+built nodes (requires RMFP 1.1):
 
 .. code-block:: c
 
@@ -130,79 +222,130 @@ client before building the affected nodes:
 
    apx_error_t rc = apx_client_set_definition_compression(
        client, true, APX_COMPRESSION_DEFAULT_LEVEL);
-   if (rc != APX_NO_ERROR)
-   {
-       fprintf(stderr, "Cannot configure definition compression: error %d\n", (int)rc);
-       apx_client_delete(client);
-       return 1;
-   }
-   rc = apx_client_build_node(client, node_def);
-   if (rc != APX_NO_ERROR)
-   {
-       fprintf(stderr, "Cannot build compressed node definition: error %d\n", (int)rc);
-       apx_client_delete(client);
-       return 1;
-   }
 
-The level can be ``APX_COMPRESSION_DEFAULT_LEVEL`` (``-1``, currently selecting
-level 6 in both backends) or any integer from 0 through 9. Level 0 produces a
-zlib stream with stored blocks; it does not select plain transfer. Pass
-``false`` as the enabled argument to select plain transfer for subsequent
-nodes. Invalid levels return ``APX_INVALID_ARGUMENT_ERROR``.
+The compression level may be ``APX_COMPRESSION_DEFAULT_LEVEL`` (``-1``, default level 6) or any
+integer from ``0`` through ``9``. Signal data and initial-value buffers are never compressed.
 
-The setting affects only nodes built after the call, not existing nodes.
-The client retains logical text for inspection, hashing, and signing, and
-prepares immutable compressed bytes once per selected definition. It does
-not choose a representation based on size. Signal and initial-value data are
-not compressed. Compressed definitions require RMFP 1.1; configuring or
-connecting them with RMFP 1.0 returns ``APX_UNSUPPORTED_ERROR`` rather than
-silently switching representation or protocol version.
+4. Connecting, Waiting & Automatic Reconnect
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-4. Connecting to the Server
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Unified Endpoint Connection
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Depending on the transport configured on ``apx-server``:
+``apx_client_connect()`` automatically parses the transport from a single endpoint string:
+
+* **UNIX domain socket** (Linux): ``"/tmp/apx.socket"``
+* **IPv4 / hostname**: ``"127.0.0.1:5000"``, ``"localhost:5000"``, or ``"apx.local"`` (default TCP port ``5000``)
+* **IPv6**: ``"[::1]:5000"`` or ``"::1"``
+* **Linux VSOCK**: ``"vsock://2:5000"`` or ``"vsock://local:5000"`` (default VSOCK port ``5000``)
 
 .. code-block:: c
 
-   // Connect over UNIX domain socket (Linux default)
-   apx_client_connect_unix(client, "/tmp/apx.socket");
+   apx_error_t rc = apx_client_connect(client, "/tmp/apx.socket");
+   if (rc != APX_NO_ERROR)
+   {
+       fprintf(stderr, "Connect failed: %s\n", apx_strerror(rc));
+   }
 
-   // Or connect over plain TCP
-   // apx_client_connect_tcp(client, "127.0.0.1", 5000);
-
-   // Or connect over Linux VSOCK
-   // apx_client_connect_vsock(client, 2, 52000);
-
-5. Writing Provide-Port Signals
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-To publish an updated value to a provide-port:
-
-1. Lookup the ``apx_port_instance_t`` handle by node and port name.
-2. Construct the value using the dynamic type library (``dtl_sv_t``).
-3. Call ``apx_client_write_port_data()``:
+For TLS / mTLS connections, use ``apx_client_connect_tls_endpoint()`` (default TLS port ``5020``):
 
 .. code-block:: c
 
-   apx_port_instance_t *port = apx_client_get_port_instance_by_name(client, "VehicleNode", "VehicleSpeed");
-   if (port != NULL)
+   apx_client_tls_config_t tls_cfg;
+   memset(&tls_cfg, 0, sizeof(tls_cfg));
+   tls_cfg.ca_file = "/etc/apx/ca.pem";
+   tls_cfg.cert_file = "/etc/apx/client.pem";   /* optional (mTLS) */
+   tls_cfg.key_file = "/etc/apx/client.key";    /* optional (mTLS) */
+   tls_cfg.verify_peer = true;
+
+   apx_error_t rc = apx_client_connect_tls_endpoint(client, "apx.example.com:5020", &tls_cfg);
+
+Connection State & Blocking Wait
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Query or wait for the active handshake without writing custom sleep/mutex loops:
+
+.. code-block:: c
+
+   if (apx_client_wait_connected(client, 3000u))
    {
-       dtl_sv_t *speed_val = dtl_sv_make_u32(75u);
-       apx_client_write_port_data(client, port, (dtl_dv_t *)speed_val);
-       dtl_sv_delete(speed_val);
+       printf("Handshake complete (connected=%d)\n", apx_client_is_connected(client) ? 1 : 0);
    }
+
+Automatic Reconnect with Exponential Backoff
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Enable automatic reconnect before calling ``apx_client_connect()`` (or
+``apx_client_connect_tls_endpoint()``):
+
+.. code-block:: c
+
+   apx_client_reconnect_config_t reconnect_cfg;
+   apx_client_reconnect_config_init(&reconnect_cfg);
+   /* Defaults:
+    *   enabled               = true
+    *   initial_delay_ms      = 500     (doubles on each failure)
+    *   max_delay_ms          = 10000   (capped at 10 s; resets to 500 ms after connect)
+    *   connect_timeout_ms    = 5000
+    *   retry_initial_connect = true    (keeps retrying even if server is down at startup)
+    *   max_attempts          = 0       (unlimited)
+    *   jitter                = true    (+/- 20% randomized backoff)
+    */
+   apx_client_set_reconnect_config(client, &reconnect_cfg);
+
+When the server disconnects or restarts:
+
+1. All attached nodes (dynamic and static) have their ``.cin``/``.cout`` counts zeroed and
+   port-count listeners notified for every port that dropped from ``> 0`` to ``0``.
+2. The background reconnect worker retries with exponential backoff, firing ``reconnecting``
+   before each retry delay.
+3. Upon reconnect, all attached nodes and signal buffers are automatically re-published.
+4. Calling ``apx_client_disconnect(client)`` or ``apx_client_delete(client)`` cancels any in-flight
+   connect attempt or backoff sleep immediately.
+
+5. Reading & Writing Signals (Typed Helpers & ``dtl_dv_t``)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For common scalar, string, and byte-array ports, use the typed helpers directly without allocating
+``dtl_sv_t`` wrappers:
+
+.. code-block:: c
+
+   apx_port_instance_t *speed_port =
+       apx_client_get_port_instance_by_name(client, "SimpleClient", "VehicleSpeed");
+   apx_port_instance_t *moving_port =
+       apx_client_get_port_instance_by_name(client, "SimpleClient", "IsVehicleMoving");
+
+   /* Read require-port (uint16) */
+   uint16_t speed = 0u;
+   if (apx_client_read_port_data_u16(client, speed_port, &speed) == APX_NO_ERROR)
+   {
+       /* Write provide-port (bool) */
+       apx_client_write_port_data_bool(client, moving_port, speed > 0u);
+   }
+
+   /* Check whether a provider is currently connected (.cin > 0) */
+   apx_port_count_t providers = apx_client_get_port_connection_count(client, speed_port);
+
+Available typed helpers on ``apx_client_t``:
+
+* **Booleans**: ``apx_client_read_port_data_bool()`` / ``apx_client_write_port_data_bool()``
+* **Signed integers**: ``i8``, ``i16``, ``i32``, ``i64``
+* **Unsigned integers**: ``u8``, ``u16``, ``u32``, ``u64``
+* **Strings**: ``apx_client_read_port_data_cstr()`` / ``apx_client_write_port_data_cstr()``
+* **Byte arrays**: ``apx_client_read_port_data_bytes()`` / ``apx_client_write_port_data_bytes()``
+* **Composite records & arrays**: ``apx_client_read_port_data()`` / ``apx_client_write_port_data()``
+  using ``dtl_dv_t`` (``dtl_hv_t`` / ``dtl_av_t`` / ``dtl_sv_t``).
 
 Complete Example (``simple-client``)
 ------------------------------------
 
-A complete, compiler-verified C99 example client is included in the repository at
-``example/simple_client/src/main.c`` and is built automatically with ``Debug`` and ``Release``
-builds (excluded from ``cmake --install``).
+A complete, compiler-verified C99 example client lives at ``example/simple_client/src/main.c`` and
+is built automatically with ``Debug`` and ``Release`` presets.
 
-It connects to ``apx-server``, subscribes to ``R"VehicleSpeed"S:=0`` via
-``apx_client_read_port_data()``, and publishes ``P"IsVehicleMoving"b:=0`` via
-``apx_client_write_port_data()`` **only on-change** whenever ``VehicleSpeed > 0`` changes state:
+It uses ``apx/apx.h``, ``apx_client_connect()``, typed port helpers
+(``apx_client_read_port_data_u16()`` / ``apx_client_write_port_data_bool()``), ``.cin``/``.cout``
+callbacks, and optional ``--reconnect`` auto-reconnect:
 
 .. literalinclude:: ../../example/simple_client/src/main.c
    :language: c
@@ -218,8 +361,8 @@ Building and Running ``simple-client``
    # Terminal 1: start apx-server
    ./build/clang-debug/app/apx_server/apx-server example/config/server.json
 
-   # Terminal 2: start simple-client
-   ./build/clang-debug/example/simple_client/simple-client
+   # Terminal 2: start simple-client (with auto-reconnect enabled)
+   ./build/clang-debug/example/simple_client/simple-client --reconnect
 
    # Terminal 3: start a VehicleSpeed publisher and drive signal changes
    ./build/clang-debug/app/apx_node/apx-node example/nodes/unsigned_sender.apx

@@ -94,7 +94,9 @@ Developer Guides
    * - Guide
      - Description
    * - :doc:`guides/c_client`
-     - Writing APX clients in C: node definitions, client lifecycle, client event listeners, and signal read/write.
+     - Writing dynamic APX clients in C and C++: standalone ``apx::apx_core``, unified connect, auto-reconnect, typed port helpers, and ``.cin``/``.cout`` events.
+   * - :doc:`guides/static_client_py_apx`
+     - End-to-end guide to generating static C99 APX clients with ``py-apx`` (``apx-gen``) and building them against ``c-apx`` (including pre-compressed/signed nodes and AUTOSAR R23-11 SWCs).
    * - :doc:`guides/server_programming`
      - Server programming in C: embedding ``apx_server_t``, server and connection event listeners, and custom extensions.
 
@@ -184,7 +186,10 @@ C API Modules
      - Central APX server daemon managing client connections, signal routing, and extensions.
    * - :doc:`api/apx_client`
      - ``apx/client.h``
-     - Client runtime managing node registration, server connection, and signal exchange.
+     - Client runtime managing node registration, server connection, reconnect, and signal exchange.
+   * - :doc:`api/apx_static_node`
+     - ``apx/static_node.h``
+     - Hosted static APX node descriptor and runtime facade for generated C99 nodes.
    * - :doc:`api/apx_node`
      - ``apx/node.h``
      - Parse tree representation of an APX node, port definitions, and signal instances.

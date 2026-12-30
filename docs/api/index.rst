@@ -8,6 +8,7 @@ The APX C library provides a modular API for embedding APX communication, virtua
 
    apx_server
    apx_client
+   apx_static_node
    apx_node
    apx_file_manager
    apx_vm
@@ -31,7 +32,10 @@ Module Overview
      - Server daemon managing client connections, signal routing, and extensions.
    * - :doc:`apx_client`
      - ``apx/client.h``
-     - Client runtime managing node registration, server connection, and signal exchange.
+     - Client runtime managing node registration, server connection, reconnect, and signal exchange.
+   * - :doc:`apx_static_node`
+     - ``apx/static_node.h``
+     - Hosted static APX node descriptor and runtime facade for ``py-apx``-generated C99 nodes.
    * - :doc:`apx_node`
      - ``apx/node.h``
      - Parse tree representation of an APX node, port definitions, and signal instances.
