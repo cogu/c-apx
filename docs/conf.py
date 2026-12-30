@@ -4,15 +4,29 @@
 # https://www.sphinx-doc.org/en/master/usage/configuration.html
 
 import os
+from pathlib import Path
+import re
 import shutil
 import subprocess
 
 # -- Project information -----------------------------------------------------
 
+def _read_cmake_version() -> str:
+    cmake_path = Path(__file__).resolve().parent.parent / 'CMakeLists.txt'
+    cmake_text = cmake_path.read_text(encoding='utf-8')
+    match = re.search(r'project\([^)]*VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)', cmake_text, re.IGNORECASE | re.DOTALL)
+    if not match:
+        raise RuntimeError(f'Could not find project VERSION in {cmake_path}')
+    version = match.group(1)
+    suffix_match = re.search(r'set\(\s*APX_VERSION_SUFFIX\s+"([^"]*)"\s*\)', cmake_text)
+    if suffix_match:
+        version += suffix_match.group(1)
+    return version
+
 project = 'c-apx'
 copyright = '2026, Conny Gustafsson'
 author = 'Conny Gustafsson'
-release = '0.5.1'
+release = _read_cmake_version()
 
 # -- General configuration ---------------------------------------------------
 
@@ -51,7 +65,9 @@ if not doxygen_cmd:
 
 if doxygen_cmd and os.path.exists(doxyfile_path):
     os.makedirs(os.path.join(docs_dir, '_build', 'doxygen'), exist_ok=True)
-    subprocess.run([doxygen_cmd, 'Doxyfile'], cwd=docs_dir, check=False)
+    doxygen_env = os.environ.copy()
+    doxygen_env['PROJECT_VERSION'] = release
+    subprocess.run([doxygen_cmd, 'Doxyfile'], cwd=docs_dir, env=doxygen_env, check=True)
 
 exclude_patterns = [
     '_build',

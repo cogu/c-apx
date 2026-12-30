@@ -1,6 +1,6 @@
 # Doxyfile for Sphinx + Breathe integration
 PROJECT_NAME           = "c-apx"
-PROJECT_NUMBER         = "0.5.1"
+PROJECT_NUMBER         = "$(PROJECT_VERSION)"
 PROJECT_BRIEF          = "AUTOSAR Port eXchange in C"
 
 # Input configuration
