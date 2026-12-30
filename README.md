@@ -18,9 +18,11 @@ and is only updated if patches are needed.
 ## v0.5.x (Development)
 
 `v0.5.x` is the current development track on `master`, leading toward stable `v0.6.0`.
-`v0.5.0` adds hosted static APX node support to `apx_core`, reference pure-C99 static node
+`v0.5.0` added hosted static APX node support to `apx_core`, reference pure-C99 static node
 examples (`example/static_nodes/`), and APX IDL v1.3 boolean literal initializers (`true`/`false`).
-See the [backlog](Backlog.md) for planned work.
+`v0.5.1` adds unified client connect (`apx_client_connect()`), automatic reconnect, typed dynamic
+port helpers, C++17 `extern "C"` headers (`apx/apx.h`), and standalone `apx_core` CMake /
+`pkg-config` packaging. See the [backlog](Backlog.md) for planned work.
 
 ### APX Core Features
 
