@@ -16,10 +16,7 @@
 //////////////////////////////////////////////////////////////////////////////
 #include "ApxNode_DynBytes.h"
 #include "ApxNode_DynBytes_Cbk.h"
-#include "apx/client.h"
-#include "apx/event_listener.h"
-#include "apx/util.h"
-#include "msocket.h"
+#include "apx/apx.h"
 #include "osmacro.h"
 #include <inttypes.h>
 #include <signal.h>
@@ -32,8 +29,6 @@
 //////////////////////////////////////////////////////////////////////////////
 // CONSTANTS AND DATA TYPES
 //////////////////////////////////////////////////////////////////////////////
-#define DEFAULT_TCP_PORT 5000u
-
 #ifdef _WIN32
 # define DEFAULT_CONNECT_ENDPOINT "127.0.0.1:5000"
 #else
@@ -61,7 +56,6 @@ static void on_signal(int signum);
 static void on_client_connected(void *arg, apx_client_connection_t *connection);
 static void on_client_disconnected(void *arg, apx_client_connection_t *connection);
 static void on_client_error(void *arg, apx_client_connection_t *connection, apx_error_t error_code, char const *name);
-static apx_error_t connect_to_server(apx_client_t *client, char const *endpoint);
 static apx_error_t publish_demo_responses(void);
 static void print_usage(char const *program_name);
 
@@ -133,7 +127,7 @@ int main(int argc, char **argv)
     return 1;
   }
 
-  rc = connect_to_server(m_ctx.client, connect_endpoint);
+  rc = apx_client_connect(m_ctx.client, connect_endpoint);
   if (rc != APX_NO_ERROR)
   {
     fprintf(stderr, "Error: Failed to connect to '%s': %s\n", connect_endpoint, apx_strerror(rc));
@@ -296,39 +290,6 @@ static void on_client_error(void *arg, apx_client_connection_t *connection, apx_
     ctx->server_error = error_code;
     MUTEX_UNLOCK(ctx->lock);
   }
-}
-
-static apx_error_t connect_to_server(apx_client_t *client, char const *endpoint)
-{
-  adt_str_t *address = NULL;
-  uint16_t port = 0u;
-  msocket_endpoint_type_t const endpoint_type = msocket_parse_endpoint(endpoint, &address, &port);
-  if ((endpoint_type == MSOCKET_ENDPOINT_UNKNOWN) || (endpoint_type == MSOCKET_ENDPOINT_ERROR) || (address == NULL))
-  {
-    if (address != NULL)
-      adt_str_delete(address);
-    return APX_INVALID_ARGUMENT_ERROR;
-  }
-
-  apx_error_t rc = APX_NOT_IMPLEMENTED_ERROR;
-  if (endpoint_type == MSOCKET_ENDPOINT_IPV4)
-  {
-    rc = apx_client_connect_tcp(client, adt_str_cstr(address), (port != 0u) ? port : DEFAULT_TCP_PORT);
-  }
-  else if (endpoint_type == MSOCKET_ENDPOINT_NAME)
-  {
-    char const *host = (strcmp(adt_str_cstr(address), "localhost") == 0) ? "127.0.0.1" : adt_str_cstr(address);
-    rc = apx_client_connect_tcp(client, host, (port != 0u) ? port : DEFAULT_TCP_PORT);
-  }
-#ifndef _WIN32
-  else if (endpoint_type == MSOCKET_ENDPOINT_FILE)
-  {
-    rc = apx_client_connect_unix(client, adt_str_cstr(address));
-  }
-#endif
-
-  adt_str_delete(address);
-  return rc;
 }
 
 static apx_error_t publish_demo_responses(void)

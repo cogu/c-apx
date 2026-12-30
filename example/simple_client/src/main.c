@@ -18,10 +18,7 @@
 //////////////////////////////////////////////////////////////////////////////
 // INCLUDES
 //////////////////////////////////////////////////////////////////////////////
-#include "apx/client.h"
-#include "apx/event_listener.h"
-#include "dtl_sv.h"
-#include "msocket.h"
+#include "apx/apx.h"
 #include "osmacro.h"
 #include <signal.h>
 #include <stdbool.h>
@@ -33,8 +30,6 @@
 //////////////////////////////////////////////////////////////////////////////
 // CONSTANTS AND DATA TYPES
 //////////////////////////////////////////////////////////////////////////////
-#define DEFAULT_TCP_PORT 5000u
-
 #ifdef _WIN32
 # define DEFAULT_CONNECT_ENDPOINT "127.0.0.1:5000"
 #else
@@ -67,9 +62,11 @@ static volatile sig_atomic_t m_stop_requested = 0;
 static void on_signal(int signum);
 static void on_client_connected(void *arg, apx_client_connection_t *connection);
 static void on_client_disconnected(void *arg, apx_client_connection_t *connection);
+static void on_client_reconnecting(void *arg, uint32_t attempt, uint32_t delay_ms);
 static void on_client_error(void *arg, apx_client_connection_t *connection, apx_error_t error_code, char const *name);
 static void on_require_port_write(void *arg, apx_port_instance_t *port_instance, uint8_t const *data, apx_size_t size);
-static apx_error_t connect_to_server(apx_client_t *client, const char *endpoint);
+static void on_provide_port_count_change(void *arg, apx_port_instance_t *port_instance, apx_port_count_t count);
+static void on_require_port_count_change(void *arg, apx_port_instance_t *port_instance, apx_port_count_t count);
 static void print_usage(const char *program_name);
 
 //////////////////////////////////////////////////////////////////////////////
@@ -78,6 +75,9 @@ static void print_usage(const char *program_name);
 int main(int argc, char **argv)
 {
   const char *connect_endpoint = DEFAULT_CONNECT_ENDPOINT;
+  bool reconnect_enabled = false;
+  uint32_t reconnect_initial_ms = 0u;
+  uint32_t reconnect_max_ms = 0u;
 
   for (int i = 1; i < argc; i++)
   {
@@ -95,6 +95,30 @@ int main(int argc, char **argv)
         return 1;
       }
       connect_endpoint = argv[++i];
+    }
+    else if (strcmp(argv[i], "--reconnect") == 0)
+    {
+      reconnect_enabled = true;
+    }
+    else if (strcmp(argv[i], "--reconnect-initial-ms") == 0)
+    {
+      if ((i + 1) >= argc)
+      {
+        fprintf(stderr, "Error: %s requires a millisecond value\n", argv[i]);
+        return 1;
+      }
+      reconnect_enabled = true;
+      reconnect_initial_ms = (uint32_t)strtoul(argv[++i], NULL, 10);
+    }
+    else if (strcmp(argv[i], "--reconnect-max-ms") == 0)
+    {
+      if ((i + 1) >= argc)
+      {
+        fprintf(stderr, "Error: %s requires a millisecond value\n", argv[i]);
+        return 1;
+      }
+      reconnect_enabled = true;
+      reconnect_max_ms = (uint32_t)strtoul(argv[++i], NULL, 10);
     }
     else
     {
@@ -129,13 +153,44 @@ int main(int argc, char **argv)
     return 1;
   }
 
+  if (reconnect_enabled)
+  {
+    apx_client_reconnect_config_t reconnect_cfg;
+    apx_client_reconnect_config_init(&reconnect_cfg);
+    reconnect_cfg.enabled = true;
+    reconnect_cfg.retry_initial_connect = true;
+    if (reconnect_initial_ms > 0u)
+    {
+      reconnect_cfg.initial_delay_ms = reconnect_initial_ms;
+    }
+    if (reconnect_max_ms > 0u)
+    {
+      reconnect_cfg.max_delay_ms = reconnect_max_ms;
+    }
+    if (reconnect_cfg.max_delay_ms < reconnect_cfg.initial_delay_ms)
+    {
+      reconnect_cfg.max_delay_ms = reconnect_cfg.initial_delay_ms;
+    }
+    apx_error_t const cfg_rc = apx_client_set_reconnect_config(ctx.client, &reconnect_cfg);
+    if (cfg_rc != APX_NO_ERROR)
+    {
+      fprintf(stderr, "Error: Invalid reconnect configuration: %s\n", apx_strerror(cfg_rc));
+      apx_client_delete(ctx.client);
+      MUTEX_DESTROY(ctx.lock);
+      return 1;
+    }
+  }
+
   // 2. Register callbacks for connection events and incoming require-port updates
   apx_client_event_listener_t listener;
   memset(&listener, 0, sizeof(listener));
   listener.arg = &ctx;
   listener.connected = on_client_connected;
   listener.disconnected = on_client_disconnected;
+  listener.reconnecting = on_client_reconnecting;
   listener.require_port_write = on_require_port_write;
+  listener.provide_port_count_change = on_provide_port_count_change;
+  listener.require_port_count_change = on_require_port_count_change;
   listener.error_notify = on_client_error;
   apx_client_register_event_listener(ctx.client, &listener);
 
@@ -161,9 +216,9 @@ int main(int argc, char **argv)
     return 1;
   }
 
-  // 5. Connect to apx-server (UNIX domain socket path or IPv4 host[:port])
+  // 5. Connect to apx-server (UNIX path, host[:port], IPv4, [IPv6]:port, or vsock://)
   printf("Connecting to APX server at %s...\n", connect_endpoint);
-  rc = connect_to_server(ctx.client, connect_endpoint);
+  rc = apx_client_connect(ctx.client, connect_endpoint);
   if (rc != APX_NO_ERROR)
   {
     fprintf(stderr, "Error: Failed to connect to '%s': %s\n", connect_endpoint, apx_strerror(rc));
@@ -175,12 +230,15 @@ int main(int argc, char **argv)
   // 6. Wait until interrupted (Ctrl+C / SIGTERM) or disconnected by the server
   while (!m_stop_requested)
   {
-    MUTEX_LOCK(ctx.lock);
-    bool const is_disconnected = ctx.disconnected;
-    MUTEX_UNLOCK(ctx.lock);
-    if (is_disconnected)
+    if (!reconnect_enabled)
     {
-      break;
+      MUTEX_LOCK(ctx.lock);
+      bool const is_disconnected = ctx.disconnected;
+      MUTEX_UNLOCK(ctx.lock);
+      if (is_disconnected)
+      {
+        break;
+      }
     }
     SLEEP(50);
   }
@@ -221,6 +279,12 @@ static void on_client_disconnected(void *arg, apx_client_connection_t *connectio
   }
 }
 
+static void on_client_reconnecting(void *arg, uint32_t attempt, uint32_t delay_ms)
+{
+  (void)arg;
+  printf("[SimpleClient] Reconnecting (attempt=%u, delay=%u ms)\n", (unsigned int)attempt, (unsigned int)delay_ms);
+}
+
 static void on_client_error(void *arg, apx_client_connection_t *connection, apx_error_t error_code, char const *name)
 {
   (void)arg;
@@ -246,21 +310,11 @@ static void on_require_port_write(void *arg, apx_port_instance_t *port_instance,
     return;
   }
 
-  // Read and unpack the updated VehicleSpeed value using the APX VM
-  dtl_dv_t *dv = NULL;
-  apx_error_t rc = apx_client_read_port_data(ctx->client, port_instance, &dv);
-  if ((rc != APX_NO_ERROR) || (dv == NULL))
+  uint16_t speed = 0u;
+  apx_error_t rc = apx_client_read_port_data_u16(ctx->client, port_instance, &speed);
+  if (rc != APX_NO_ERROR)
   {
     fprintf(stderr, "[SimpleClient] Failed to read VehicleSpeed: %s\n", apx_strerror(rc));
-    return;
-  }
-
-  bool ok = false;
-  uint32_t const speed = (dtl_dv_type(dv) == DTL_DV_SCALAR) ? dtl_sv_to_u32((dtl_sv_t *)dv, &ok) : 0u;
-  dtl_dv_dec_ref(dv);
-  if (!ok)
-  {
-    fprintf(stderr, "[SimpleClient] Unexpected VehicleSpeed value type\n");
     return;
   }
 
@@ -280,63 +334,40 @@ static void on_require_port_write(void *arg, apx_port_instance_t *port_instance,
 
   if (should_publish)
   {
-    dtl_sv_t *moving_val = dtl_sv_make_bool(moving);
-    if (moving_val != NULL)
+    rc = apx_client_write_port_data_bool(ctx->client, ctx->is_vehicle_moving_port, moving);
+    if (rc == APX_NO_ERROR)
     {
-      rc = apx_client_write_port_data(ctx->client, ctx->is_vehicle_moving_port, (dtl_dv_t *)moving_val);
-      dtl_sv_delete(moving_val);
-      if (rc == APX_NO_ERROR)
-      {
-        printf("[SimpleClient] IsVehicleMoving -> %s\n", moving ? "true" : "false");
-      }
-      else
-      {
-        fprintf(stderr, "[SimpleClient] Failed to write IsVehicleMoving: %s\n", apx_strerror(rc));
-      }
+      printf("[SimpleClient] IsVehicleMoving -> %s\n", moving ? "true" : "false");
+    }
+    else
+    {
+      fprintf(stderr, "[SimpleClient] Failed to write IsVehicleMoving: %s\n", apx_strerror(rc));
     }
   }
 }
 
-static apx_error_t connect_to_server(apx_client_t *client, const char *endpoint)
+static void on_provide_port_count_change(void *arg, apx_port_instance_t *port_instance, apx_port_count_t count)
 {
-  adt_str_t *address = NULL;
-  uint16_t port = 0u;
-  msocket_endpoint_type_t const endpoint_type = msocket_parse_endpoint(endpoint, &address, &port);
-  if ((endpoint_type == MSOCKET_ENDPOINT_UNKNOWN) || (endpoint_type == MSOCKET_ENDPOINT_ERROR) || (address == NULL))
+  simple_client_ctx_t *ctx = (simple_client_ctx_t *)arg;
+  if ((ctx != NULL) && (port_instance == ctx->is_vehicle_moving_port))
   {
-    if (address != NULL)
-    {
-      adt_str_delete(address);
-    }
-    return APX_INVALID_ARGUMENT_ERROR;
+    printf("[SimpleClient] IsVehicleMoving consumers = %u\n", (unsigned int)count);
   }
+}
 
-  apx_error_t rc = APX_NOT_IMPLEMENTED_ERROR;
-  if (endpoint_type == MSOCKET_ENDPOINT_IPV4)
+static void on_require_port_count_change(void *arg, apx_port_instance_t *port_instance, apx_port_count_t count)
+{
+  simple_client_ctx_t *ctx = (simple_client_ctx_t *)arg;
+  if ((ctx != NULL) && (port_instance == ctx->vehicle_speed_port))
   {
-    uint16_t const connect_port = (port != 0u) ? port : DEFAULT_TCP_PORT;
-    rc = apx_client_connect_tcp(client, adt_str_cstr(address), connect_port);
+    printf("[SimpleClient] VehicleSpeed providers = %u\n", (unsigned int)count);
   }
-  else if (endpoint_type == MSOCKET_ENDPOINT_NAME)
-  {
-    const char *host = (strcmp(adt_str_cstr(address), "localhost") == 0) ? "127.0.0.1" : adt_str_cstr(address);
-    uint16_t const connect_port = (port != 0u) ? port : DEFAULT_TCP_PORT;
-    rc = apx_client_connect_tcp(client, host, connect_port);
-  }
-#ifndef _WIN32
-  else if (endpoint_type == MSOCKET_ENDPOINT_FILE)
-  {
-    rc = apx_client_connect_unix(client, adt_str_cstr(address));
-  }
-#endif
-
-  adt_str_delete(address);
-  return rc;
 }
 
 static void print_usage(const char *program_name)
 {
-  printf("Usage: %s [-c | --connect <endpoint>] [-h | --help]\n"
+  printf("Usage: %s [-c | --connect <endpoint>] [--reconnect] [--reconnect-initial-ms <ms>]\n"
+         "       [--reconnect-max-ms <ms>] [-h | --help]\n"
          "\n"
          "Minimal APX C client example:\n"
          "  R\"VehicleSpeed\"S:=0        (input, uint16)\n"

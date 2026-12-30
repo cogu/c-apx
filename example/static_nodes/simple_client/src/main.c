@@ -22,10 +22,7 @@
 //////////////////////////////////////////////////////////////////////////////
 #include "ApxNode_SimpleClient.h"
 #include "ApxNode_SimpleClient_Cbk.h"
-#include "apx/client.h"
-#include "apx/event_listener.h"
-#include "apx/util.h"
-#include "msocket.h"
+#include "apx/apx.h"
 #include "osmacro.h"
 #include <signal.h>
 #include <stdbool.h>
@@ -37,8 +34,6 @@
 //////////////////////////////////////////////////////////////////////////////
 // CONSTANTS AND DATA TYPES
 //////////////////////////////////////////////////////////////////////////////
-#define DEFAULT_TCP_PORT 5000u
-
 #ifdef _WIN32
 # define DEFAULT_CONNECT_ENDPOINT "127.0.0.1:5000"
 #else
@@ -65,8 +60,8 @@ static static_simple_client_ctx_t m_ctx;
 static void on_signal(int signum);
 static void on_client_connected(void *arg, apx_client_connection_t *connection);
 static void on_client_disconnected(void *arg, apx_client_connection_t *connection);
+static void on_client_reconnecting(void *arg, uint32_t attempt, uint32_t delay_ms);
 static void on_client_error(void *arg, apx_client_connection_t *connection, apx_error_t error_code, char const *name);
-static apx_error_t connect_to_server(apx_client_t *client, char const *endpoint);
 static void print_usage(char const *program_name);
 
 //////////////////////////////////////////////////////////////////////////////
@@ -75,6 +70,9 @@ static void print_usage(char const *program_name);
 int main(int argc, char **argv)
 {
   char const *connect_endpoint = DEFAULT_CONNECT_ENDPOINT;
+  bool reconnect_enabled = false;
+  uint32_t reconnect_initial_ms = 0u;
+  uint32_t reconnect_max_ms = 0u;
 
   for (int i = 1; i < argc; i++)
   {
@@ -92,6 +90,30 @@ int main(int argc, char **argv)
         return 1;
       }
       connect_endpoint = argv[++i];
+    }
+    else if (strcmp(argv[i], "--reconnect") == 0)
+    {
+      reconnect_enabled = true;
+    }
+    else if (strcmp(argv[i], "--reconnect-initial-ms") == 0)
+    {
+      if ((i + 1) >= argc)
+      {
+        fprintf(stderr, "Error: %s requires a millisecond value\n", argv[i]);
+        return 1;
+      }
+      reconnect_enabled = true;
+      reconnect_initial_ms = (uint32_t)strtoul(argv[++i], NULL, 10);
+    }
+    else if (strcmp(argv[i], "--reconnect-max-ms") == 0)
+    {
+      if ((i + 1) >= argc)
+      {
+        fprintf(stderr, "Error: %s requires a millisecond value\n", argv[i]);
+        return 1;
+      }
+      reconnect_enabled = true;
+      reconnect_max_ms = (uint32_t)strtoul(argv[++i], NULL, 10);
     }
     else
     {
@@ -125,12 +147,41 @@ int main(int argc, char **argv)
     return 1;
   }
 
+  if (reconnect_enabled)
+  {
+    apx_client_reconnect_config_t reconnect_cfg;
+    apx_client_reconnect_config_init(&reconnect_cfg);
+    reconnect_cfg.enabled = true;
+    reconnect_cfg.retry_initial_connect = true;
+    if (reconnect_initial_ms > 0u)
+    {
+      reconnect_cfg.initial_delay_ms = reconnect_initial_ms;
+    }
+    if (reconnect_max_ms > 0u)
+    {
+      reconnect_cfg.max_delay_ms = reconnect_max_ms;
+    }
+    if (reconnect_cfg.max_delay_ms < reconnect_cfg.initial_delay_ms)
+    {
+      reconnect_cfg.max_delay_ms = reconnect_cfg.initial_delay_ms;
+    }
+    apx_error_t const cfg_rc = apx_client_set_reconnect_config(m_ctx.client, &reconnect_cfg);
+    if (cfg_rc != APX_NO_ERROR)
+    {
+      fprintf(stderr, "Error: Invalid reconnect configuration: %s\n", apx_strerror(cfg_rc));
+      apx_client_delete(m_ctx.client);
+      MUTEX_DESTROY(m_ctx.lock);
+      return 1;
+    }
+  }
+
   // 2. Register connection lifecycle callbacks
   apx_client_event_listener_t listener;
   memset(&listener, 0, sizeof(listener));
   listener.arg = &m_ctx;
   listener.connected = on_client_connected;
   listener.disconnected = on_client_disconnected;
+  listener.reconnecting = on_client_reconnecting;
   listener.error_notify = on_client_error;
   apx_client_register_event_listener(m_ctx.client, &listener);
 
@@ -144,9 +195,9 @@ int main(int argc, char **argv)
     return 1;
   }
 
-  // 4. Connect to apx-server (UNIX domain socket path or IPv4 host[:port])
+  // 4. Connect to apx-server (UNIX path, host[:port], IPv4, [IPv6]:port, or vsock://)
   printf("Connecting to APX server at %s...\n", connect_endpoint);
-  rc = connect_to_server(m_ctx.client, connect_endpoint);
+  rc = apx_client_connect(m_ctx.client, connect_endpoint);
   if (rc != APX_NO_ERROR)
   {
     fprintf(stderr, "Error: Failed to connect to '%s': %s\n", connect_endpoint, apx_strerror(rc));
@@ -159,12 +210,15 @@ int main(int argc, char **argv)
   // 5. Wait until interrupted (Ctrl+C / SIGTERM) or disconnected by the server
   while (!m_stop_requested)
   {
-    MUTEX_LOCK(m_ctx.lock);
-    bool const is_disconnected = m_ctx.disconnected;
-    MUTEX_UNLOCK(m_ctx.lock);
-    if (is_disconnected)
+    if (!reconnect_enabled)
     {
-      break;
+      MUTEX_LOCK(m_ctx.lock);
+      bool const is_disconnected = m_ctx.disconnected;
+      MUTEX_UNLOCK(m_ctx.lock);
+      if (is_disconnected)
+      {
+        break;
+      }
     }
     SLEEP(50);
   }
@@ -259,6 +313,12 @@ static void on_client_disconnected(void *arg, apx_client_connection_t *connectio
   }
 }
 
+static void on_client_reconnecting(void *arg, uint32_t attempt, uint32_t delay_ms)
+{
+  (void)arg;
+  printf("[SimpleClient] Reconnecting (attempt=%u, delay=%u ms)\n", (unsigned int)attempt, (unsigned int)delay_ms);
+}
+
 static void on_client_error(void *arg, apx_client_connection_t *connection, apx_error_t error_code, char const *name)
 {
   (void)arg;
@@ -273,46 +333,10 @@ static void on_client_error(void *arg, apx_client_connection_t *connection, apx_
   }
 }
 
-static apx_error_t connect_to_server(apx_client_t *client, char const *endpoint)
-{
-  adt_str_t *address = NULL;
-  uint16_t port = 0u;
-  msocket_endpoint_type_t const endpoint_type = msocket_parse_endpoint(endpoint, &address, &port);
-  if ((endpoint_type == MSOCKET_ENDPOINT_UNKNOWN) || (endpoint_type == MSOCKET_ENDPOINT_ERROR) || (address == NULL))
-  {
-    if (address != NULL)
-    {
-      adt_str_delete(address);
-    }
-    return APX_INVALID_ARGUMENT_ERROR;
-  }
-
-  apx_error_t rc = APX_NOT_IMPLEMENTED_ERROR;
-  if (endpoint_type == MSOCKET_ENDPOINT_IPV4)
-  {
-    uint16_t const connect_port = (port != 0u) ? port : DEFAULT_TCP_PORT;
-    rc = apx_client_connect_tcp(client, adt_str_cstr(address), connect_port);
-  }
-  else if (endpoint_type == MSOCKET_ENDPOINT_NAME)
-  {
-    char const *host = (strcmp(adt_str_cstr(address), "localhost") == 0) ? "127.0.0.1" : adt_str_cstr(address);
-    uint16_t const connect_port = (port != 0u) ? port : DEFAULT_TCP_PORT;
-    rc = apx_client_connect_tcp(client, host, connect_port);
-  }
-#ifndef _WIN32
-  else if (endpoint_type == MSOCKET_ENDPOINT_FILE)
-  {
-    rc = apx_client_connect_unix(client, adt_str_cstr(address));
-  }
-#endif
-
-  adt_str_delete(address);
-  return rc;
-}
-
 static void print_usage(char const *program_name)
 {
-  printf("Usage: %s [-c | --connect <endpoint>] [-h | --help]\n"
+  printf("Usage: %s [-c | --connect <endpoint>] [--reconnect] [--reconnect-initial-ms <ms>]\n"
+         "       [--reconnect-max-ms <ms>] [-h | --help]\n"
          "\n"
          "Minimal static APX C client example:\n"
          "  R\"VehicleSpeed\"S:=0        (input, uint16)\n"
