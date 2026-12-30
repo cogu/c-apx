@@ -144,7 +144,6 @@ int main(int argc, char **argv)
   }
 
   int exit_code = 0;
-  bool demo_published = false;
   while (!m_stop_requested)
   {
     MUTEX_LOCK(m_ctx.lock);
@@ -161,7 +160,7 @@ int main(int argc, char **argv)
     {
       break;
     }
-    if (demo_mode && !demo_published && ApxNode_IsConnected_DynBytes())
+    if (demo_mode && ApxNode_IsConnected_DynBytes())
     {
       rc = publish_demo_responses();
       if (rc != APX_NO_ERROR)
@@ -170,7 +169,6 @@ int main(int argc, char **argv)
         exit_code = 1;
         break;
       }
-      demo_published = true;
       printf("[DynBytes] Published demo responses\n");
       SLEEP(150);
       break;
