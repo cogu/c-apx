@@ -211,6 +211,30 @@ Add a `--ndjson` CLI option to `apx-node` (`app/apx_node/`) that switches `stdou
 
 ---
 
+# Release v0.5.3 (Public C API Doxygen Documentation)
+
+The focus of v0.5.3 is adding complete Doxygen doc comments across the public `apx_core` C headers
+so Sphinx + Breathe renders full descriptions, parameters, return values, and thread-safety notes
+on `c-apx.readthedocs.io`.
+
+## 1. Document Public C API Headers with Doxygen (`docs/api/`)
+
+* **Public Header Coverage (`apx_core/include/apx/*.h`)**:
+  * Add structured Doxygen comments (`/** ... */` with `@brief`, `@param`, `@return`, and
+    thread-safety / ownership notes) to all public functions, structs, fields, enums, and typedefs
+    exposed in `docs/api/`:
+    * Client & static-node APIs (`client.h`, `static_node.h`, `event_listener.h`, `apx.h`).
+    * Server & extension APIs (`server.h`, `server_extension.h`, `connection_base.h`).
+    * Core data & runtime APIs (`node.h`, `node_instance.h`, `port_instance.h`, `file_manager.h`,
+      `vm.h`, `compiler.h`, `compress.h`, `types.h`, `error.h`, `util.h`).
+* **Doxygen & Breathe Hygiene (`docs/Doxyfile`, `docs/api/*.rst`)**:
+  * Enable `WARN_IF_UNDOCUMENTED = YES` (or scoped checks for public API headers) and fix any
+    remaining Doxygen/Breathe warnings (including increasing `DOT_GRAPH_MAX_NODES` if needed).
+  * Verify `sphinx-build -b html -W docs docs/_build/html` succeeds with zero warnings and inspect
+    rendered API pages to confirm descriptions, parameter lists, and return codes display cleanly.
+
+---
+
 # Release v0.6.0 (Planned Phase)
 
 The main focus is embedded APX-ES targets and deferred specification conformance and protocol work.
