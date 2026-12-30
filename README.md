@@ -114,10 +114,11 @@ cmake --preset clang-release && cmake --build --preset clang-release
 
 ### Installing on Linux
 
-Build with static libraries for a standalone installation:
+Libraries default to static archives (`BUILD_SHARED_LIBS=OFF`) for self-contained binaries
+(pass `-DBUILD_SHARED_LIBS=ON` if you prefer shared `.so` libraries):
 
 ```bash
-cmake --preset clang-release -DCMAKE_INSTALL_PREFIX=/usr/local -DBUILD_SHARED_LIBS=OFF
+cmake --preset clang-release -DCMAKE_INSTALL_PREFIX=/usr/local
 cmake --build --preset clang-release
 sudo cmake --install build/clang-release
 
@@ -131,7 +132,6 @@ To build and install only `apx_core` (without server, CLI apps, or examples):
 
 ```bash
 cmake -S . -B build-lib -GNinja -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_SHARED_LIBS=OFF \
   -DAPX_BUILD_APPS=OFF -DAPX_BUILD_SERVER=OFF -DAPX_BUILD_EXAMPLES=OFF \
   -DCMAKE_INSTALL_PREFIX=/usr/local
 cmake --build build-lib

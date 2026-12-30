@@ -433,6 +433,7 @@ def test_cpp_umbrella_header_compile_and_link(tmp_path: Path, simple_client_bin:
     )
 
     sanitizer_flags: list[str] = []
+    compression_backend = "zlib"
     cache_file = build_dir / "CMakeCache.txt"
     if cache_file.is_file():
         for line in cache_file.read_text(encoding="utf-8", errors="ignore").splitlines():
@@ -440,7 +441,27 @@ def test_cpp_umbrella_header_compile_and_link(tmp_path: Path, simple_client_bin:
                 san_val = line.split("=", 1)[1].strip()
                 if san_val:
                     sanitizer_flags.append(f"-fsanitize={san_val}")
-                break
+            elif line.startswith("APX_COMPRESSION_BACKEND:"):
+                compression_backend = line.split("=", 1)[1].strip() or "zlib"
+
+    has_shared = any(p.suffix in (".so", ".dylib") for p in lib_candidates)
+    if has_shared:
+        link_flags = [f"-L{build_dir}", f"-Wl,-rpath,{build_dir}", "-lapx_core"]
+    else:
+        link_flags = [str(build_dir / "libapx_core.a")]
+        for sub_archive in (
+            build_dir / "mbedtls" / "library" / "libmbedtls.a",
+            build_dir / "mbedtls" / "library" / "libmbedx509.a",
+            build_dir / "mbedtls" / "library" / "libmbedcrypto.a",
+            build_dir / "mbedtls" / "3rdparty" / "everest" / "libeverest.a",
+            build_dir / "mbedtls" / "3rdparty" / "p256-m" / "libp256m.a",
+            build_dir / "_deps" / "miniz-build" / "libminiz.a",
+        ):
+            if sub_archive.is_file():
+                link_flags.append(str(sub_archive))
+        if compression_backend == "zlib":
+            link_flags.append("-lz")
+        link_flags.append("-lpthread")
 
     compile_cmd = [
         cxx,
@@ -457,9 +478,7 @@ def test_cpp_umbrella_header_compile_and_link(tmp_path: Path, simple_client_bin:
         f"-I{repo_root / 'dtl_type' / 'include'}",
         f"-I{repo_root / 'msocket' / 'include'}",
         f"-I{build_dir}",
-        f"-L{build_dir}",
-        f"-Wl,-rpath,{build_dir}",
-        "-lapx_core",
+        *link_flags,
         "-o",
         str(cpp_bin),
     ]

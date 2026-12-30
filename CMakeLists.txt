@@ -94,13 +94,7 @@ if (LEAK_CHECK)
     message(STATUS "LEAK_CHECK=${LEAK_CHECK} (C-APX)")
 endif()
 
-if (UNIT_TEST OR MSVC)
-    set(BUILD_SHARED_LIB_DEFAULT OFF) #We still have some work to do before enabling DLL builds on Windows
-else()
-    set(BUILD_SHARED_LIB_DEFAULT ON)
-endif()
-
-option(BUILD_SHARED_LIBS "Build ${PROJECT_NAME} as a shared library." ${BUILD_SHARED_LIB_DEFAULT})
+option(BUILD_SHARED_LIBS "Build ${PROJECT_NAME} as a shared library." OFF)
 
 if(BUILD_SHARED_LIBS)
     set(LIBRARY_TYPE SHARED)
