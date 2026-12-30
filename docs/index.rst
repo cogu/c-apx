@@ -3,6 +3,8 @@ c-apx
 
 **c-apx** is the C implementation of `APX <https://apx.readthedocs.io>`_.
 
+Source code: `github.com/cogu/c-apx <https://github.com/cogu/c-apx>`_
+
 Overview
 --------
 
