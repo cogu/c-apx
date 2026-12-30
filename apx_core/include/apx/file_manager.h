@@ -23,6 +23,11 @@
 #include "apx/file_manager_shared.h"
 #include "apx/file_manager_worker.h"
 
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
 //////////////////////////////////////////////////////////////////////////////
 // PUBLIC CONSTANTS AND DATA TYPES
 //////////////////////////////////////////////////////////////////////////////
@@ -76,6 +81,10 @@ apx_error_t apx_file_manager_send_error_code(apx_file_manager_t *self, apx_error
 uint16_t apx_file_manager_get_num_pending_worker_commands(apx_file_manager_t *self);
 #ifdef UNIT_TEST
 bool apx_file_manager_run(apx_file_manager_t *self);
+#endif
+
+#ifdef __cplusplus
+}
 #endif
 
 #endif // APX_FILE_MANAGER_H

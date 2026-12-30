@@ -20,6 +20,11 @@
 #include "apx/types.h"
 #include <stdint.h>
 #include <stdio.h>
+
+#ifdef __cplusplus
+extern "C"
+{
+#endif
 //////////////////////////////////////////////////////////////////////////////
 // PUBLIC CONSTANTS AND DATA TYPES
 //////////////////////////////////////////////////////////////////////////////
@@ -38,5 +43,9 @@ const char *apx_log_level_to_string(apx_log_level_t level);
 uint64_t apx_get_monotonic_time_ns(void);
 uint64_t apx_get_unix_time_ns(void);
 uint64_t apx_get_timestamp_ns(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // APX_UTIL_H

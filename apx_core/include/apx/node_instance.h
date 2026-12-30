@@ -39,6 +39,11 @@
 #endif
 #include "osmacro.h"
 
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
 //////////////////////////////////////////////////////////////////////////////
 // PUBLIC CONSTANTS AND DATA TYPES
 //////////////////////////////////////////////////////////////////////////////
@@ -272,5 +277,9 @@ uint32_t apx_node_instance_get_connection_id(apx_node_instance_t const *self);
 // Batch API
 void apx_node_instance_begin_batch(apx_node_instance_t *self);
 apx_error_t apx_node_instance_end_batch(apx_node_instance_t *self);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // APX_NODE_INSTANCE_H

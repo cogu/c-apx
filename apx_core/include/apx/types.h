@@ -19,6 +19,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
 
 //////////////////////////////////////////////////////////////////////////////
 // CONSTANTS AND DATA TYPES
@@ -264,6 +269,10 @@ typedef uint8_t apx_connection_state_t;
 #else
 # define DLL_PUBLIC
 # define DLL_LOCAL
+#endif
+
+#ifdef __cplusplus
+}
 #endif
 
 #endif // APX_TYPES_H

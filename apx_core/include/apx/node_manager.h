@@ -32,6 +32,11 @@
 # include <pthread.h>
 #endif
 #include "osmacro.h"
+
+#ifdef __cplusplus
+extern "C"
+{
+#endif
 //////////////////////////////////////////////////////////////////////////////
 // PUBLIC CONSTANTS AND DATA TYPES
 //////////////////////////////////////////////////////////////////////////////
@@ -96,5 +101,9 @@ int32_t apx_node_manager_get_error_offset(apx_node_manager_t const *self);
 adt_str_t *apx_node_manager_format_parse_error(apx_node_manager_t const *self, char const *file_name);
 int32_t apx_node_manager_num_warnings(apx_node_manager_t const *self);
 apx_parser_warning_t const *apx_node_manager_get_warning(apx_node_manager_t const *self, int32_t index);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // APX_NODE_INSTANCE_MANAGER_H

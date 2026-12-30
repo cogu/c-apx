@@ -26,6 +26,11 @@
 #include "apx/type_attribute.h"
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
 //////////////////////////////////////////////////////////////////////////////
 // PUBLIC CONSTANTS AND DATA TYPES
 //////////////////////////////////////////////////////////////////////////////
@@ -93,5 +98,9 @@ adt_ary_t const *apx_parser_get_warnings(apx_parser_t const *self);
 apx_error_t apx_parser_parse_cstr(apx_parser_t *self, const char *apx_text);
 apx_error_t apx_parser_parse_bstr(apx_parser_t *self, uint8_t const *begin, uint8_t const *end);
 
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // APX_PARSER_H

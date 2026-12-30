@@ -158,6 +158,7 @@ set (APX_COMMON_TEST_SUITE
 # apx_core library
 
 set (APX_COMMON_HEADERS
+    apx_core/include/apx/apx.h
     apx_core/include/apx/attribute_parser.h
     apx_core/include/apx/byte_port_map.h
     apx_core/include/apx/cfg.h

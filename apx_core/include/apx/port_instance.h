@@ -20,6 +20,11 @@
 #include "apx/program.h"
 #include "apx/types.h"
 
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
 //////////////////////////////////////////////////////////////////////////////
 // PUBLIC CONSTANTS AND DATA TYPES
 //////////////////////////////////////////////////////////////////////////////
@@ -87,5 +92,9 @@ apx_error_t apx_port_instance_create_port_signature(apx_port_instance_t *self);
 char const *apx_port_instance_get_port_signature(apx_port_instance_t const *self, bool *has_dynamic_data);
 apx_port_count_t apx_port_instance_connection_count(apx_port_instance_t const *self);
 apx_port_count_t apx_port_instance_get_connection_count(apx_port_instance_t const *self);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // APX_GUARD_H
