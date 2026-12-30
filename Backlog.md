@@ -56,11 +56,12 @@ Align `c-apx` with the updated APX IDL v1.3 specification for lowercase JSON-com
 
 ---
 
-# Release v0.5.1 (Generated Static Node Verification & Standalone Client Library)
+# Release v0.5.1 (Client API Ergonomics, Reconnect & Standalone Client Library)
 
-The focus of v0.5.1 is verifying real `py-apx`-generated static nodes against `apx_core` and
-`apx-server`, and making `apx_core` cleanly buildable and installable as a standalone C/C++ client
-library.
+The focus of v0.5.1 is verifying real `py-apx`-generated static nodes against `apx_core`,
+improving the client C/C++ developer experience (unified connect, wait/reconnect, typed dynamic
+port helpers, `.cin`/`.cout` queries & callbacks, and `extern "C"` headers), and making `apx_core`
+cleanly buildable and installable as a standalone C/C++ client library.
 
 ## 1. End-to-End Verification of `py-apx` & AUTOSAR R22-11 Generated Static Nodes (Completed)
 
@@ -82,7 +83,51 @@ library.
   strings, `.cin`/`.cout` port connection counts, boolean literal initializers (`true`/`false`),
   AUTOSAR R22-11 SWC imports, and pre-compressed / pre-signed definitions.
 
-## 2. Standalone `apx_core` Library Build & CMake Package Install
+## 2. Client API Ergonomics, Reconnect & C++ Compatibility
+
+Improve `apx_core`'s public client API before packaging it as a standalone C/C++ client library:
+
+* **Unified Endpoint Connection (`apx_client_connect()`)**:
+  * Add `apx_client_connect(apx_client_t *self, const char *endpoint)` (plus a TLS endpoint helper
+    and public TLS config wrapper so callers don't need to include `msocket.h` or `adt_str.h`) that
+    parses UNIX socket paths, `host[:port]` (default TCP port `5000`), `localhost`, and
+    `vsock://cid:port` endpoints.
+  * Simplify `example/simple_client`, `example/static_nodes/*`, and `app/apx_node` to use it.
+* **Connection State & Blocking Wait (`apx_client_is_connected()`, `apx_client_wait_connected()`)**:
+  * Add thread-safe `apx_client_is_connected(apx_client_t const *self)` and timed
+    `apx_client_wait_connected(apx_client_t *self, uint32_t timeout_ms)` so clients no longer need
+    custom mutex/sleep polling loops to wait for the server handshake.
+* **Reconnect Support (Manual & Optional Auto-Reconnect)**:
+  * Ensure calling `apx_client_disconnect()` followed by `apx_client_connect*()` on the same
+    `apx_client_t` cleanly re-publishes all attached static and dynamic nodes and resets `.cin`/
+    `.cout` counts without leaks or races.
+  * Add optional automatic reconnect (configurable retry/backoff policy, mirroring the Rust APX
+    client) with clean cancellation on `apx_client_disconnect()` / `apx_client_delete()`, verified
+    under ASan and TSan.
+* **C++ Compatibility (`extern "C"`) & Self-Sufficient Umbrella Header**:
+  * Add `#ifdef __cplusplus extern "C" { #endif` guards across all public installed client headers
+    (`apx/client.h`, `apx/event_listener.h`, `apx/error.h`, `apx/types.h`, `apx/util.h`, etc.).
+  * Provide a clean self-sufficient entry header (e.g. `apx/apx.h` and/or making `apx/client.h`
+    self-sufficient) so static and dynamic client authors don't have to pull in internal headers
+    like `msocket.h` or `osmacro.h`.
+* **Typed Scalar/String/Byte Read & Write Helpers for Dynamic Ports**:
+  * Implement typed convenience helpers on `apx_client_t` (`bool`, `i8`/`u8`/`i16`/`u16`/`i32`/
+    `u32`/`i64`/`u64`, `cstr`, `bytes`) so dynamic C clients don't need manual `dtl_sv_t`
+    allocation/reference-counting boilerplate for common signal types.
+* **Dynamic Port Connection-Count Queries & Event Listener Callbacks**:
+  * Add `apx_client_get_port_connection_count()` and extend `apx_client_event_listener_t` with
+    dynamic-node `.cout`/`.cin` connection-count change callbacks (dispatched without holding
+    internal mutexes), giving dynamic clients parity with static nodes and unblocking v0.5.2
+    `apx-node --ndjson`.
+* **Load `.apx` Node Definitions Directly from File (`apx_client_build_node_from_file()`)**:
+  * Add a convenience helper to read and build a dynamic node (with optional adjacent `.sig`
+    signature loading) directly from a `.apx` file path.
+* **Verification**:
+  * Add `apx_unit` and multi-process `pytest` tests covering unified connect, wait-connected,
+    manual & automatic reconnect (server restart while client stays alive), typed dynamic
+    read/write, dynamic port-count callbacks, file loading, and C++ compilation under ASan/TSan.
+
+## 3. Standalone `apx_core` Library Build & CMake Package Install
 
 * **Design Proposal**: [design/static_nodes_spec.md](design/static_nodes_spec.md#6-standalone-apx_core-library-build--cmake-packaging)
 * Add `APX_BUILD_APPS` (default `ON`) and `APX_BUILD_EXAMPLES` (default `ON`) CMake options so
@@ -92,8 +137,8 @@ library.
 * Export `apx::apx_core` and install `apxConfig.cmake` / `apxConfigVersion.cmake` supporting both
   static installs (`BUILD_SHARED_LIBS=OFF`) and `add_subdirectory` / `FetchContent` integration on
   Linux and Windows (MSVC).
-* Verify with an out-of-tree CMake consumer build compiling and linking a static node against an
-  installed `apx_core`.
+* Verify with out-of-tree C and C++ CMake consumer builds compiling and linking static and dynamic
+  clients against an installed `apx_core`.
 
 ---
 
@@ -133,7 +178,11 @@ Add a `--ndjson` CLI option to `apx-node` (`app/apx_node/`) that switches `stdou
   * On subsequent `.cin` / `.cout` updates, emit one `"port_count"` record per port whose count changed from its previously reported value (including `1 -> 0` when the last peer disconnects).
   * On disconnect from `apx-server`, reset tracked counts to `0` (emitting `"count": 0` for any port previously `> 0` before `{"event":"disconnected"}`) so reconnects report `0 -> count` transitions accurately.
 * **Dynamic Client Port-Count Listener Support in `apx_core`**:
-  * Extend `apx_client_event_listener_t` (`apx_core/include/apx/event_listener.h`, `apx_core/src/client.c`, `apx_core/src/node_instance.c`) to dispatch dynamic-node `.cout` / `.cin` port-count notifications (`provide_port_count_change` / `require_port_count_change` or unified port-count callback) without holding internal mutexes.
+  * Wire `apx-node --ndjson` into the dynamic-node `.cout`/`.cin` connection-count listener added in
+    v0.5.1 Item 2.
+  * Add `DTL_SV_BYTEARRAY` serialization support in `dtl_json_writer` (and byte-array JSON input
+    handling in `apx_core/src/serializer.c`) so `B[N]`/`B[N*]` ports emit valid JSON in `--ndjson`
+    mode instead of empty values.
 * **Verification & Docs**:
   * Add `apx_unit` tests for dynamic client `.cin` / `.cout` event listener callbacks and `pytest` tests verifying strict `json.loads()` line-by-line parsing, lifecycle events, multi-node `"node"` disambiguation, and `0 -> 1 -> 2 -> 1 -> 0` `.cin` / `.cout` transitions under ASan and TSan.
   * Document `--ndjson` and its event schema in `apx-node --help` and `docs/`.
