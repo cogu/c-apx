@@ -150,6 +150,13 @@ All steps must pass with zero formatting violations, zero errors, zero sanitizer
 * Exceptions are allowed where wrapping would break syntax or readability (for example, Markdown
   tables, fenced code blocks, and lines containing a single long URL).
 
+### Commit Messages
+* Use [Conventional Commits](https://www.conventionalcommits.org/) format:
+  `<type>[(<scope>)]: <description>` (for example, `feat:`, `fix:`, `docs:`, `refactor:`,
+  `test:`, `build:`, `style:`, `chore:`).
+* Limit every line in commit messages (both the subject/title line and body lines) to a maximum
+  of **80 characters**.
+
 ### C99 & Code Quality
 * Write strict, portable C99.
 * Always use `NULL` for null pointers; never use legacy `0` or `(type*) 0`.
