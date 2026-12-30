@@ -83,7 +83,18 @@ cleanly buildable and installable as a standalone C/C++ client library.
   strings, `.cin`/`.cout` port connection counts, boolean literal initializers (`true`/`false`),
   AUTOSAR R22-11 SWC imports, and pre-compressed / pre-signed definitions.
 
-## 2. Client API Ergonomics, Reconnect & C++ Compatibility
+## 2. Client API Ergonomics, Reconnect & C++ Compatibility (Completed)
+
+* **Status:** Completed. Added `apx_core/include/apx/apx.h` umbrella header and `extern "C"` guards across public
+  client headers; added unified `apx_client_connect()` / `apx_client_connect_tls_endpoint()` with
+  `apx_client_tls_config_t`; added `apx_client_is_connected()`, `apx_client_wait_connected()`, and optional automatic
+  reconnect (`apx_client_reconnect_config_t` with 500 ms initial / 10 s max exponential backoff, jitter, 5 s connect
+  timeout, `reconnecting` listener callback, and immediate disconnect/delete cancellation); added typed dynamic port
+  read/write helpers (`bool`, `i8`..`u64`, `cstr`, `bytes`), `apx_client_get_port_connection_count()`, dynamic
+  `provide_port_count_change` / `require_port_count_change` callbacks with disconnect-to-0 cleanup, and
+  `apx_client_build_node_from_file()` (with optional adjacent `.sig` loading); simplified all client examples under
+  `example/`; and verified with `testsuite_client.c`, `tests/test_client_reconnect.py` (including C++17 compile/link),
+  `clang-format`, `clang-test`, `clang-asan`, `clang-tsan`, `clang-tidy`, and `pytest`.
 
 Improve `apx_core`'s public client API before packaging it as a standalone C/C++ client library:
 
