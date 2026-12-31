@@ -20,6 +20,12 @@ Data Types
 ~~~~~~~~~~
 
 .. doxygentypedef:: apx_server_t
+.. doxygenstruct:: apx_server_event_listener_tag
+   :members:
+.. doxygenstruct:: apx_server_extension_handler_tag
+   :members:
+.. doxygenstruct:: apx_server_extension_tag
+   :members:
 
 Lifecycle Functions
 ~~~~~~~~~~~~~~~~~~~
@@ -47,3 +53,15 @@ Routing & Port Management
 .. doxygenfunction:: apx_server_connect_node_instance_require_ports
 .. doxygenfunction:: apx_server_disconnect_node_instance_provide_ports
 .. doxygenfunction:: apx_server_disconnect_node_instance_require_ports
+
+Configuration, Security & Cache
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. doxygenfunction:: apx_server_get_time_info
+.. doxygenfunction:: apx_server_set_multiple_provider_policy
+.. doxygenfunction:: apx_server_get_multiple_provider_policy
+.. doxygenfunction:: apx_server_set_max_concurrent_connections
+.. doxygenfunction:: apx_server_set_handshake_timeout_ms
+.. doxygenfunction:: apx_server_set_require_signed_nodes
+.. doxygenfunction:: apx_server_add_trusted_public_key_file
+.. doxygenfunction:: apx_server_configure_cache

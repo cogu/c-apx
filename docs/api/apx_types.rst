@@ -17,5 +17,15 @@ Data Types & Handles
 .. doxygentypedef:: apx_size_t
 .. doxygentypedef:: apx_offset_t
 .. doxygentypedef:: apx_port_id_t
+.. doxygentypedef:: apx_port_count_t
 .. doxygentypedef:: apx_type_id_t
 .. doxygentypedef:: apx_connection_id_t
+.. doxygentypedef:: apx_port_type_t
+.. doxygentypedef:: apx_mode_t
+.. doxygentypedef:: apx_file_type_t
+.. doxygentypedef:: apx_type_code_t
+.. doxygentypedef:: apx_size_type_t
+.. doxygentypedef:: apx_log_level_t
+.. doxygentypedef:: apx_data_state_t
+.. doxygentypedef:: apx_multiple_provider_policy_t
+.. doxygentypedef:: apx_provider_change_reason_t

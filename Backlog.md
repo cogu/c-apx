@@ -227,7 +227,18 @@ The focus of v0.5.3 is adding complete Doxygen doc comments across the public `a
 so Sphinx + Breathe renders full descriptions, parameters, return values, and thread-safety notes
 on `c-apx.readthedocs.io`.
 
-## 1. Document Public C API Headers with Doxygen (`docs/api/`)
+## 1. Document Public C API Headers with Doxygen (`docs/api/`) (Completed)
+
+* **Status:** Completed. Added structured Doxygen documentation (`/** ... */` with `\param`,
+  `\return`, `\note`, field comments, and `@defgroup apx_error_codes`) across all 17 public
+  `apx_core/include/apx/*.h` headers (`apx.h`, `client.h`, `static_node.h`, `event_listener.h`,
+  `server.h`, `server_extension.h`, `connection_base.h`, `node.h`, `node_instance.h`,
+  `port_instance.h`, `file_manager.h`, `vm.h`, `compiler.h`, `compress.h`, `types.h`, `error.h`,
+  `util.h`); updated `docs/Doxyfile` (`DOT_GRAPH_MAX_NODES = 100`, `WARN_IF_DOC_ERROR = YES`) and
+  `docs/api/*.rst` to render struct members, listener/extension tables, runtime node/port
+  accessors, server configuration/security/cache APIs, and standardized error code constants; and
+  verified zero Doxygen warnings (including strict `WARN_IF_UNDOCUMENTED = YES` across all 17
+  public headers) and zero Sphinx `-W` warnings.
 
 * **Public Header Coverage (`apx_core/include/apx/*.h`)**:
   * Add structured Doxygen comments (`/** ... */` with `@brief`, `@param`, `@return`, and

@@ -15,3 +15,9 @@ Error String Translation
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. doxygenfunction:: apx_strerror
+
+Error Code Constants
+~~~~~~~~~~~~~~~~~~~~
+
+.. doxygengroup:: apx_error_codes
+   :content-only:

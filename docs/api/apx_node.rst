@@ -39,3 +39,19 @@ Node Configuration & Accessors
 .. doxygenfunction:: apx_node_num_require_ports
 .. doxygenfunction:: apx_node_num_provide_ports
 .. doxygenfunction:: apx_node_finalize
+
+Runtime Node & Port Instances
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. doxygentypedef:: apx_node_instance_t
+.. doxygentypedef:: apx_port_instance_t
+.. doxygenfunction:: apx_node_instance_get_name
+.. doxygenfunction:: apx_node_instance_get_num_provide_ports
+.. doxygenfunction:: apx_node_instance_get_num_require_ports
+.. doxygenfunction:: apx_node_instance_find_port_by_name
+.. doxygenfunction:: apx_port_instance_name
+.. doxygenfunction:: apx_port_instance_port_type
+.. doxygenfunction:: apx_port_instance_port_id
+.. doxygenfunction:: apx_port_instance_data_offset
+.. doxygenfunction:: apx_port_instance_data_size
+.. doxygenfunction:: apx_port_instance_connection_count

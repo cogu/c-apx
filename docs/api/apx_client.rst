@@ -27,8 +27,12 @@ Data Types
 ~~~~~~~~~~
 
 .. doxygentypedef:: apx_client_t
-.. doxygentypedef:: apx_client_reconnect_config_t
-.. doxygentypedef:: apx_client_tls_config_t
+.. doxygenstruct:: apx_client_reconnect_config_tag
+   :members:
+.. doxygenstruct:: apx_client_tls_config_tag
+   :members:
+.. doxygenstruct:: apx_client_event_listener_tag
+   :members:
 
 Lifecycle Functions
 ~~~~~~~~~~~~~~~~~~~
@@ -60,6 +64,9 @@ Node Attachment & Manager Access
 .. doxygenfunction:: apx_client_build_node_from_file
 .. doxygenfunction:: apx_client_attach_static_node(apx_client_t *self, apx_static_node_desc_t const *desc, apx_static_node_handlers_t const *handlers, apx_node_instance_t **out_node)
 .. doxygenfunction:: apx_client_get_last_attached_node
+.. doxygenfunction:: apx_client_get_last_error
+.. doxygenfunction:: apx_client_get_last_error_node
+.. doxygenfunction:: apx_client_format_parse_error
 .. doxygenfunction:: apx_client_get_file_manager
 .. doxygenfunction:: apx_client_get_node_manager
 

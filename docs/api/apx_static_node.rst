@@ -23,8 +23,10 @@ API Reference
 Data Types
 ~~~~~~~~~~
 
-.. doxygentypedef:: apx_static_node_desc_t
-.. doxygentypedef:: apx_static_node_handlers_t
+.. doxygenstruct:: apx_static_node_desc_tag
+   :members:
+.. doxygenstruct:: apx_static_node_handlers_tag
+   :members:
 
 Validation & Partition Lookup
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
