@@ -28,7 +28,7 @@ Prerequisites
 -------------
 
 1. **Install** ``c-apx`` (``apx_core`` library + ``apx-server``)
-2. **Install** ``py-apx`` (Python 3.11+, ``py-apx >= 0.5.6``)
+2. **Install** ``py-apx`` (Python 3.11+, ``py-apx >= 0.5.7``)
 
 Step 1: Build and Install ``apx_core``
 --------------------------------------
@@ -91,7 +91,7 @@ GitHub:
 
    pip install "cfile @ git+https://github.com/cogu/cfile.git@v0.5.4"
    pip install "autosar @ git+https://github.com/cogu/autosar.git@v0.5.16"
-   pip install "py-apx @ git+https://github.com/cogu/py-apx.git@v0.5.6"
+   pip install "py-apx @ git+https://github.com/cogu/py-apx.git@v0.5.7"
 
    # Optional: required only for build-time ECDSA P-256 signing (--sign-key)
    pip install cryptography
