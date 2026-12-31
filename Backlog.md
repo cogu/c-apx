@@ -256,19 +256,94 @@ on `c-apx.readthedocs.io`.
 
 ---
 
-# Release v0.6.0 (Planned Phase)
+# Release v0.5.4 (APX-ES Core Foundation)
 
-The main focus is embedded APX-ES targets and deferred specification conformance and protocol work.
+The focus of v0.5.4 is building the zero-heap embedded foundation for APX-ES (`apx_es/`),
+completing Phases 0–2 of [design/apx_es_spec.md](design/apx_es_spec.md).
 
-## 1. Reimplement APX-ES for Embedded Targets
+## 1. Zero-Heap Submodule Prep, `legacy/autosar` Removal & `apx_es` Core (`rmf_codec`, `file_map`, `file_manager`)
 
-Implement support for embedded APX nodes with a small, zero-heap memory footprint behind the `apx/static_node.h` contract defined in [design/static_nodes_spec.md](design/static_nodes_spec.md#8-future-handoff-apx-es-v060).
+* **Design Proposal**: [design/apx_es_spec.md](design/apx_es_spec.md)
+* **Submodule Zero-Heap Support**:
+  * In `bstr`: guard `adt_str.h` and heap-allocating helpers behind `#ifndef BSTR_NO_HEAP` so
+    `bstr_strlen` and `bstr_find_byte` build heap-free.
+  * In `adt`: add a zero-heap circular byte stream buffer (modernized C99 successor to
+    `ipc_manager`'s `streambuf2.h`, compiled under `ADT_NO_HEAP_MEM=1`) with `read`/`write`/
+    `peek`/`read_avail`/`write_avail` and optional lock hooks for both `apx_es` and `bifrost-ipc`.
+* **Repository Hygiene & Scaffold**:
+  * Remove obsolete `legacy/autosar/` (superseded by pure-C99 `autosar`/`py-apx` output and Amber OS).
+  * Create top-level `apx_es/` with `CMakeLists.txt` (`APX_BUILD_ES` option, compiled with
+    `-DADT_NO_HEAP_MEM=1 -DBSTR_NO_HEAP=1`).
+* **Zero-Heap RMFP 1.0/1.1 Wire Codec, File Map & Cooperative File Manager**:
+  * Implement `rmf_codec` (`PUBLISH_FILE`, `PUBLISH_SIGNED_FILE`, `PUBLISH_COMPRESSED_FILE`,
+    `PUBLISH_SIGNED_COMPRESSED_FILE`, `REVOKE_FILE`, `OPEN_FILE`, `CLOSE_FILE`, `ACK`, `NACK`,
+    16/32-bit address + `more_bit`) with zero `adt_str_t` / heap allocations.
+  * Implement `file` and fixed-capacity `file_map` covering all APX/1.3 regions (`.out`/`.in`,
+    `.apx`, `.cout`/`.cin`, user).
+  * Implement cooperative `file_manager` backed by `adt_rbfs_t`, incremental TX fragmentation
+    (`more_bit`), RX reassembly, reconnect file reset, and structured `apx_error_t` error handling.
+* **Verification**:
+  * Add `apx_es_unit` (CuTest) with `mock_transport` (16/32/64/1024-byte MTUs) and byte-for-byte
+    wire parity tests against `apx_core`'s `remotefile.c`.
+  * Add automated `nm -u libapx_es.a` zero-heap symbol gate (asserting zero `malloc`, `calloc`,
+    `realloc`, `free`, `strdup`, `pthread_*`, or `printf` symbols).
 
-* Select the embedded APX IDL v1.3 subset and target `py-apx`-generated `ApxNode_*.c` sources unchanged.
-* Reimplement APX-ES (APX for Embedded Systems) in `c-apx`:
-  * Does not depend on parser, compiler, virtual machine, or bytecode.
-  * No heap memory allocation (`malloc`/`free`); uses caller-supplied static buffers and platform critical-section hooks.
-* Optionally supports pre-compressed and pre-signed APX definitions generated directly by `py-apx`.
+---
+
+# Release v0.5.5 (APX-ES Static Nodes, `NumHeader16`, Live Interop & ARM Cross-Compile)
+
+The focus of v0.5.5 is wiring `apx_es` into the `apx/static_node.h` contract, enabling
+`NumHeader16` on `apx-server`, verifying live multi-process interop and ARM Cortex-M builds,
+and publishing the RTOS / AUTOSAR OS integrator guide (Phases 3–4 of
+[design/apx_es_spec.md](design/apx_es_spec.md)).
+
+## 1. Implement `NumHeader16` (`Message-Size: 16`) Framing Support on Server & Client
+
+* Remove the current `APX_NOT_IMPLEMENTED_ERROR` rejection of `Message-Size: 16` /
+  `NumHeader-Format: 16` greeting negotiation so `apx-server` natively serves `apx_es` clients
+  (which default to `NumHeader16`).
+* Dispatch server message reception and transmit paths according to the negotiated
+  `num_header_size` (`2` vs. `4` bytes) in `apx_core/src/server_connection.c` instead of
+  unconditionally calling `numheader_decode32()`.
+* Add unit and integration tests exercising multi-byte (>127 byte) `NumHeader16` payloads
+  end-to-end.
+
+## 2. APX-ES Static Node Runtime, Dual-Mode Client, Live Interop & ARM Cross-Compile
+
+* **Static Node & Dual-Mode Client (`apx_es/node.c`, `apx_es/client.c`, `compat/apx/static_node.h`)**:
+  * Implement zero-heap `apx/static_node.h` facade with caller-bound static RAM storage and
+    inline 5-file containers (`.apx`, `.out`, `.in`, `.cout`, `.cin`), compiling existing
+    `example/static_nodes/` golden nodes (`SimpleClient`, `TempSensor`, `TempDisplay`,
+    `RefProvider`, `RefConsumer`) unmodified.
+  * Support both message-framed ingress (`apx_es_client_on_message()` for `bifrost-ipc`) and
+    byte-stream ingress (`apx_es_client_on_rx_bytes()` with `NumHeader16` default / `NumHeader32`
+    optional), plus two-phase AUTOSAR init (`InitBuffers` -> `Init` -> `Open` -> `Run`).
+  * Add `apx_es/port/host_posix/`, `apx_es/port/autosar_os/` (Option 1 interrupt disable &
+    Option 2 task-preemption lock templates), and `apx_es/port/baremetal/`.
+* **Verification, Docs & Legacy Retirement**:
+  * Add live multi-process `pytest` tests (`tests/test_apx_es.py`) running `apx_es` static nodes
+    against `apx-server` and `apx-node --ndjson` (including pre-compressed + pre-signed nodes,
+    Level 2 `.apxc` cache, `.cin`/`.cout`, server restarts, and 32-byte tiny-MTU stress) under
+    `clang-asan` and `clang-tsan`.
+  * Add `cmake/arm-none-eabi-toolchain.cmake` and verify Cortex-M0+ (`Arduino Zero`) and
+    Cortex-M3 (`Arduino Due`) cross-compilation + Flash/RAM footprint reporting.
+  * Document the complete APX-ES RTOS / AUTOSAR OS / IPC integrator guide in `docs/`.
+  * Retire `legacy/apx_es/` (removing `legacy/`).
+
+---
+
+# Release v0.6.0 (Stable Release & Deferred Protocol Work)
+
+The main focus of v0.6.0 is hardware/AUTOSAR OS validation of APX-ES (via `bifrost-ipc`,
+Arduino Zero/Due + Segger J-Link + Raspberry Pi SPI, and Vector MICROSAR OS) along with deferred
+specification conformance and protocol work.
+
+## 1. APX-ES Hardware & AUTOSAR OS Validation (Phase 5)
+
+* Validate `apx_es` with `bifrost-ipc` over multiplexed SPI between Raspberry Pi (`apx-server`)
+  and Arduino Zero/Due (Cortex-M0+/M3 flashed via Segger J-Link).
+* Validate the `apx_es/port/autosar_os/` integration template against Vector MICROSAR OS and fold
+  any fixes or API refinements into `c-apx` (via `v0.5.6` if needed) prior to stable `v0.6.0`.
 
 ## 2. Implement Support for Unequal Dynamic-Array Capacities in Matching and Routing
 
@@ -282,13 +357,7 @@ Implement support for embedded APX nodes with a small, zero-heap memory footprin
 * Implement VM serialization/deserialization queue handling (`apx_core/src/vm.c`, `apx_core/src/serializer.c`, `apx_core/src/deserializer.c`), proper queue initialization (`apx_core/src/node_manager.c`), and queued provide/require port routing (`apx_core/src/node_instance.c`) in conformance with APX IDL v1.3 and VM serialization rules.
 * Add comprehensive unit and multi-node integration tests covering queue capacity limits, wrap/full behavior, initialization, and routing.
 
-## 4. Implement `NumHeader16` (`Message-Size: 16`) Framing Support
-
-* Remove the current `APX_NOT_IMPLEMENTED_ERROR` rejection of `Message-Size: 16` / `NumHeader-Format: 16` greeting negotiation once 16-bit framing works end to end.
-* Dispatch server message reception (and verify client transmit/receive paths) according to the negotiated `num_header_size` (`2` vs. `4` bytes) in `apx_core/src/server_connection.c` instead of unconditionally calling `numheader_decode32()`.
-* Add tests exercising multi-byte (>127 byte) NumHeader16 payloads end-to-end.
-
-## 5. Implement `FileRevoke` File Unmapping and Node Teardown Lifecycle
+## 4. Implement `FileRevoke` File Unmapping and Node Teardown Lifecycle
 
 * Implement full `FileRevoke` handling in `apx_core/src/file_manager.c` to unmap revoked remote files cleanly from the file map instead of leaving mappings behind (`APX_FILE_CREATE_ERROR` on re-publication).
 * Implement safe node instance teardown, routing disconnection, and listener lifetime cleanup when a remote `.apx` or `.out` file is revoked.
