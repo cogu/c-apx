@@ -261,8 +261,20 @@ on `c-apx.readthedocs.io`.
 The focus of v0.5.4 is building the zero-heap embedded foundation for APX-ES (`apx_es/`),
 completing Phases 0–2 of [design/apx_es_spec.md](design/apx_es_spec.md).
 
-## 1. Zero-Heap Submodule Prep, `legacy/autosar` Removal & `apx_es` Core (`rmf_codec`, `file_map`, `file_manager`)
+## 1. Zero-Heap Submodule Prep, `legacy/autosar` Removal & `apx_es` Core (`rmf_codec`, `file_map`, `file_manager`) (Completed)
 
+* **Status:** Completed. Added `BSTR_NO_HEAP` zero-heap mode in `bstr` (`bstr/CMakeLists.txt`,
+  `bstr/include/bstr.h`, `bstr/src/bstr.c`, `bstr/test/testsuite_bstr.c`, `bstr/docs/bstr.rst`);
+  added zero-heap circular byte ring buffer `adt_byte_ringbuf_t` with context-aware lock hooks and
+  atomic `*_nolock` batch API in `adt` (`adt/include/adt_byte_ringbuf.h`, `adt/src/adt_byte_ringbuf.c`,
+  `adt/test/adt/testsuite_adt_byte_ringbuf.c`, `adt/docs/adt_byte_ringbuf.rst`); removed obsolete
+  `legacy/autosar/`; scaffolded standalone zero-heap `apx_es` (`APX_BUILD_ES`, `apx::apx_es`,
+  `cmake/check_zero_heap.cmake`); implemented `cfg.h`, `platform.h`, `transport.h`, zero-heap RMFP
+  1.0/1.1 `rmf_codec`, `file`, APX/1.3 `file_map`, and cooperative `file_manager` (`adt_rbfs_t`,
+  `more_bit` TX fragmentation across 16/32/64/1024-byte MTUs, RX reassembly, `NACK`, reconnect
+  resets); and verified with `apx_es_unit`, bidirectional `apx_es_parity_unit` against `apx_core`,
+  `apx_es_zero_heap_check` (`nm -u libapx_es.a`), ASan/UBSan, TSan, `clang-tidy`, `pytest`, and
+  Sphinx `-W`.
 * **Design Proposal**: [design/apx_es_spec.md](design/apx_es_spec.md)
 * **Submodule Zero-Heap Support**:
   * In `bstr`: guard `adt_str.h` and heap-allocating helpers behind `#ifndef BSTR_NO_HEAP` so

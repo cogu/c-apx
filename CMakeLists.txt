@@ -60,6 +60,7 @@ endif()
 option(APX_BUILD_SERVER "Build the APX server executable" ${PROJECT_IS_TOP_LEVEL})
 option(APX_BUILD_APPS "Build the APX CLI applications" ${PROJECT_IS_TOP_LEVEL})
 option(APX_BUILD_EXAMPLES "Build the APX client examples" ${PROJECT_IS_TOP_LEVEL})
+option(APX_BUILD_ES "Build the embedded APX-ES static library" ${PROJECT_IS_TOP_LEVEL})
 option(APX_INSTALL "Generate install targets for c-apx" ${PROJECT_IS_TOP_LEVEL})
 option(APX_SERVER_ENABLE_SOCKET_EXTENSION "Enable Socket Server Extension" ON)
 option(APX_SERVER_ENABLE_TEXT_LOG_EXTENSION "Enable Server Text Log Extension" ON)
@@ -706,7 +707,13 @@ if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
     if(UNIT_TEST OR PYTEST_EXECUTABLE)
         enable_testing()
     endif()
+endif()
 
+if(APX_BUILD_ES)
+    add_subdirectory(apx_es)
+endif()
+
+if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
     if (UNIT_TEST)
         add_executable(apx_unit
             apx_core/test/test_main.c

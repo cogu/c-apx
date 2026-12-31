@@ -141,14 +141,18 @@
       "name": "clang-test",
       "configurePreset": "clang-test",
       "targets": [
-        "apx_unit"
+        "apx_unit",
+        "apx_es_unit",
+        "apx_es_parity_unit"
       ]
     },
     {
       "name": "clang-test-miniz",
       "configurePreset": "clang-test-miniz",
       "targets": [
-        "apx_unit"
+        "apx_unit",
+        "apx_es_unit",
+        "apx_es_parity_unit"
       ]
     },
     {
@@ -167,7 +171,9 @@
       "name": "clang-tidy",
       "configurePreset": "clang-tidy",
       "targets": [
-        "apx_unit"
+        "apx_unit",
+        "apx_es_unit",
+        "apx_es_parity_unit"
       ]
     },
     {
@@ -182,7 +188,9 @@
       "name": "msvc-test",
       "configurePreset": "msvc-test",
       "targets": [
-        "apx_unit"
+        "apx_unit",
+        "apx_es_unit",
+        "apx_es_parity_unit"
       ]
     },
     {
