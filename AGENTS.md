@@ -157,6 +157,13 @@ All steps must pass with zero formatting violations, zero errors, zero sanitizer
 * Limit every line in commit messages (both the subject/title line and body lines) to a maximum
   of **80 characters**.
 
+### Doxygen Documentation
+* Keep Doxygen comments (`/** ... */`, `\param`, `\return`, `\note`, and member `/**< ... */`)
+  up to date whenever adding or modifying functions, structs, fields, enums, typedefs, or macros
+  in public headers under `apx_core/include/apx/*.h`.
+* When adding new public APIs, expose them in the matching page under `docs/api/` and verify
+  zero Doxygen/Sphinx warnings with `.venv/bin/sphinx-build -b html -W docs docs/_build/html`.
+
 ### C99 & Code Quality
 * Write strict, portable C99.
 * Always use `NULL` for null pointers; never use legacy `0` or `(type*) 0`.
