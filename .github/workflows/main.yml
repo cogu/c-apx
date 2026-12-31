@@ -50,7 +50,7 @@ jobs:
       run: cmake -S . -B build -DUNIT_TEST=ON
 
     - name: build
-      run: cmake --build build --target apx_unit --config Debug
+      run: cmake --build build --target apx_unit apx_es_unit apx_es_parity_unit --config Debug
 
     # Run unit test suite
     - name: test

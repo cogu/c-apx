@@ -559,7 +559,8 @@ static apx_error_t prepare_next_tx(apx_es_file_manager_t *self, apx_es_cmd_t con
     {
       return APX_INVALID_ARGUMENT_ERROR;
     }
-    encoded_len = apx_es_rmf_encode_publish_file(self->cmd_encode_buf, sizeof(self->cmd_encode_buf), &cmd->file->info);
+    encoded_len =
+      apx_es_rmf_encode_publish_file(self->cmd_encode_buf, (apx_size_t)sizeof(self->cmd_encode_buf), &cmd->file->info);
     if (encoded_len == 0u)
     {
       record_error(self, APX_PACK_ERROR);
@@ -575,7 +576,8 @@ static apx_error_t prepare_next_tx(apx_es_file_manager_t *self, apx_es_cmd_t con
     return APX_NO_ERROR;
 
   case APX_ES_CMD_OPEN_FILE:
-    encoded_len = apx_es_rmf_encode_open_file(self->cmd_encode_buf, sizeof(self->cmd_encode_buf), cmd->offset);
+    encoded_len =
+      apx_es_rmf_encode_open_file(self->cmd_encode_buf, (apx_size_t)sizeof(self->cmd_encode_buf), cmd->offset);
     if (encoded_len == 0u)
     {
       record_error(self, APX_PACK_ERROR);
@@ -591,7 +593,8 @@ static apx_error_t prepare_next_tx(apx_es_file_manager_t *self, apx_es_cmd_t con
     return APX_NO_ERROR;
 
   case APX_ES_CMD_CLOSE_FILE:
-    encoded_len = apx_es_rmf_encode_close_file(self->cmd_encode_buf, sizeof(self->cmd_encode_buf), cmd->offset);
+    encoded_len =
+      apx_es_rmf_encode_close_file(self->cmd_encode_buf, (apx_size_t)sizeof(self->cmd_encode_buf), cmd->offset);
     if (encoded_len == 0u)
     {
       record_error(self, APX_PACK_ERROR);
@@ -607,7 +610,8 @@ static apx_error_t prepare_next_tx(apx_es_file_manager_t *self, apx_es_cmd_t con
     return APX_NO_ERROR;
 
   case APX_ES_CMD_REVOKE_FILE:
-    encoded_len = apx_es_rmf_encode_revoke_file(self->cmd_encode_buf, sizeof(self->cmd_encode_buf), cmd->offset);
+    encoded_len =
+      apx_es_rmf_encode_revoke_file(self->cmd_encode_buf, (apx_size_t)sizeof(self->cmd_encode_buf), cmd->offset);
     if (encoded_len == 0u)
     {
       record_error(self, APX_PACK_ERROR);
@@ -623,7 +627,7 @@ static apx_error_t prepare_next_tx(apx_es_file_manager_t *self, apx_es_cmd_t con
     return APX_NO_ERROR;
 
   case APX_ES_CMD_ACK:
-    encoded_len = apx_es_rmf_encode_ack(self->cmd_encode_buf, sizeof(self->cmd_encode_buf));
+    encoded_len = apx_es_rmf_encode_ack(self->cmd_encode_buf, (apx_size_t)sizeof(self->cmd_encode_buf));
     if (encoded_len == 0u)
     {
       record_error(self, APX_PACK_ERROR);
