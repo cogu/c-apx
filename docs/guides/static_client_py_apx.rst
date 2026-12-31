@@ -489,16 +489,16 @@ components (SWCs) directly into APX IDL v1.3 nodes, which then feed into the exa
 
 .. code-block:: python
 
-   import apx.autosar
-   from apx.generator import generate_static_node
+   import apx
+   from apx.generator import CallbackConfig, GeneratorConfig, NodeGenerator
 
-   node = apx.autosar.import_swc(swc_component)
-   generate_static_node(
-       node,
+   node = apx.import_autosar_swc(workspace, swc.ref())
+   cfg = GeneratorConfig(
        include_dir="generated/include",
        src_dir="generated/src",
-       all_callbacks=True,
+       callbacks=CallbackConfig.all(),
    )
+   NodeGenerator(cfg).generate(node)
 
 Reference Examples in ``c-apx``
 -------------------------------
