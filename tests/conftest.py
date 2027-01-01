@@ -364,6 +364,24 @@ def static_temp_display_bin() -> str:
 
 
 @pytest.fixture(scope="session")
+def apx_es_simple_client_bin() -> str:
+    """Finds the apx-es-simple-client executable from environment or build directories."""
+    return _find_binary("APX_ES_SIMPLE_CLIENT_BIN", "apx-es-simple-client", subdir="apx_es")
+
+
+@pytest.fixture(scope="session")
+def apx_es_ref_provider_bin() -> str:
+    """Finds the apx-es-ref-provider executable from environment or build directories."""
+    return _find_binary("APX_ES_REF_PROVIDER_BIN", "apx-es-ref-provider", subdir="apx_es")
+
+
+@pytest.fixture(scope="session")
+def apx_es_ref_consumer_bin() -> str:
+    """Finds the apx-es-ref-consumer executable from environment or build directories."""
+    return _find_binary("APX_ES_REF_CONSUMER_BIN", "apx-es-ref-consumer", subdir="apx_es")
+
+
+@pytest.fixture(scope="session")
 def apxmon_bin(apx_mon_bin: str) -> str:
     """Backward compatibility alias for apx_mon_bin."""
     return apx_mon_bin

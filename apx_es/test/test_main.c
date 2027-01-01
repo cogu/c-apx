@@ -4,7 +4,7 @@
  * \date      2026-12-31
  * \brief     Unit test runner for standalone zero-heap APX-ES
  *
- * Copyright (c) 2026 Conny Gustafsson
+ * Copyright (c) 2026-2027 Conny Gustafsson
  * SPDX-License-Identifier: MIT
  * See LICENSE in project root for full license terms.
  ******************************************************************************/
@@ -14,6 +14,8 @@
 CuSuite *testsuite_es_rmf_codec(void);
 CuSuite *testsuite_es_file_map(void);
 CuSuite *testsuite_es_file_manager(void);
+CuSuite *testsuite_es_node(void);
+CuSuite *testsuite_es_client(void);
 
 int main(void)
 {
@@ -24,6 +26,8 @@ int main(void)
   CuSuiteAddSuite(suite, testsuite_es_rmf_codec());
   CuSuiteAddSuite(suite, testsuite_es_file_map());
   CuSuiteAddSuite(suite, testsuite_es_file_manager());
+  CuSuiteAddSuite(suite, testsuite_es_node());
+  CuSuiteAddSuite(suite, testsuite_es_client());
 
   CuSuiteRun(suite);
   CuSuiteSummary(suite, output);

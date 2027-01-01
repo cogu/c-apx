@@ -139,7 +139,7 @@ compile-time guard:
 | `cutil/src/pack.c` & `pack.h` | Zero | Reuse directly (used by generated `ApxNode_*.c`). |
 | `adt/src/adt_utf8.c` & `adt_utf8.h` | Zero | Reuse directly (UTF-8 validation in `ApxNode_*.c`). |
 | `adt/src/adt_ringbuf.c` & `adt_ringbuf.h` | Zero when `-DADT_NO_HEAP_MEM=1` | Already has `#if (!defined(ADT_NO_HEAP_MEM))` around heap variants! |
-| `adt` circular byte buffer *(new)* | N/A (`adt_streambuffer.h` is heap-backed) | Add a zero-heap fixed-buffer byte ring buffer (successor to `ipc_manager`'s `streambuf2.h`, with `read`/`write`/`peek`/`read_avail`/`write_avail` + optional lock hooks) under `ADT_NO_HEAP_MEM=1` for both `apx_es` and `bifrost-ipc`. |
+| `adt` circular byte buffer *(new)* | N/A (`adt_streambuffer.h` is heap-backed) | Add a zero-heap fixed-buffer byte ring buffer (successor to `streambuf2.h`, with `read`/`write`/`peek`/`read_avail`/`write_avail` + optional lock hooks) under `ADT_NO_HEAP_MEM=1` for both `apx_es` and `bifrost-ipc`. |
 | `bstr/src/bstr.c` & `bstr.h` | `adt_str.h` + 3 heap helpers | Add `#ifndef BSTR_NO_HEAP` guard in `bstr` submodule so `bstr_strlen` / `bstr_find_byte` build heap-free. |
 | `apx_core/src/remotefile.c` | Uses `file_info.h` (`adt_str_t`) | Do **not** pull `file_info.h` into `apx_es`; implement a lean zero-heap `apx_es/src/rmf_codec.c` sharing wire constants from `apx/remotefile.h`. |
 
@@ -148,7 +148,7 @@ compile-time guard:
 **Separate Repositories**:
 
 * **`bifrost-ipc`** *(new standalone repository)*: Clean-room multiplexed SPI Inter-Processor Communication (IPC)
-  layer (successor to `ipc_manager`) splitting a single physical SPI stream into 16 independent, load-balanced data
+  layer splitting a single physical SPI stream into 16 independent, load-balanced data
   channels, with Linux UNIX-socket simulation support and ergonomic helpers to bind any `apx_es` static node(s) to an
   IPC channel.
 * **MCU Board Demo (Arduino Due / Zero + Segger J-Link + Raspberry Pi)**: Consumes `c-apx` (`apx_es/`) and
@@ -180,7 +180,7 @@ Inspired directly by `ipc_manager`'s three-function channel-binding pattern (`Ap
 `Run`), `apx_es` keeps generated `ApxNode_<Name>.c` **byte-for-byte identical** between hosted `c-apx` and embedded
 `APX-ES` with zero heap:
 
-1. `apx_es` provides a `compat/apx/static_node.h` header exposing the exact same `apx_static_node_desc_t`,
+1. `apx_es` provides a `facade/apx/static_node.h` header exposing the exact same `apx_static_node_desc_t`,
    `apx_static_node_handlers_t`, and runtime function signatures.
 2. Each `apx_es_node_t` embeds all 5 virtual `apx_es_file_t` structs inline (`.apx`, `.out`, `.in`, `.cout`, `.cin` —
    an APX/1.3 generalization of `VpApxIpc.h`'s `ApxIpcFileContainer_T`), and each `apx_es_client_t` (one per IPC
@@ -274,7 +274,7 @@ typedef struct apx_es_transport_tag
 
 `apx_es_client_t` supports **two clean framing modes** selected in `apx_es_client_config_t`:
 
-1. **Message-framed mode** (`apx_es_client_on_message(client, msg_data, msg_len)`): Matches `ipc_manager` /
+1. **Message-framed mode** (`apx_es_client_on_message(client, msg_data, msg_len)`): Matches
    `bifrost-ipc`, where the multiplexed IPC stream layer already handles `NumHeader16` message boundaries per channel.
    `apx_es` serializes each RMFP message into the channel's `transmit_buf`, verifies `send_avail()` (reserving header
    overhead), and passes the complete message slice to `transport.send()` without double-framing.
@@ -292,7 +292,7 @@ typedef struct apx_es_transport_tag
    `bstr_context_delete`, `bstr_make_cstr`, `bstr_parse_string`) behind `#ifndef BSTR_NO_HEAP` so `bstr_strlen` and
    `bstr_find_byte` compile cleanly with zero heap.
 2. In `adt` submodule (on a new branch): add a zero-heap circular byte stream buffer (modernized C99 successor to
-   `ipc_manager`'s `streambuf2.h`, compiled under `ADT_NO_HEAP_MEM=1`) with `read`/`write`/`peek`/`read_avail`/
+   `streambuf2.h`, compiled under `ADT_NO_HEAP_MEM=1`) with `read`/`write`/`peek`/`read_avail`/
    `write_avail` and optional lock hooks — usable by both `apx_es` and `bifrost-ipc`.
 3. Add `APX_BUILD_ES` CMake option (default `ON` for host builds/tests, or standalone `-DAPX_BUILD_ES=ON`) and scaffold
    `apx_es/` with `CMakeLists.txt` compiling with `-DADT_NO_HEAP_MEM=1 -DBSTR_NO_HEAP=1`.
@@ -330,7 +330,7 @@ typedef struct apx_es_transport_tag
 
 ### Phase 3: Static Node Runtime & `apx/static_node.h` Parity
 
-1. Implement `apx_es/src/node.c`, `apx_es/src/client.c`, and `apx_es/include/compat/apx/static_node.h`:
+1. Implement `apx_es/src/node.c`, `apx_es/src/client.c`, and `apx_es/include/facade/apx/static_node.h`:
    * Implement `apx_static_node_validate_desc()`, `apx_static_partition_find_u16/u32()` (shared or thin reuse),
      `apx_client_attach_static_node()`, `apx_static_node_read_require_data()`, `apx_static_node_write_provide_data()`,
      `apx_static_node_is_connected()`, and `apx_static_node_get_*_port_connection_count()`.
@@ -392,5 +392,5 @@ typedef struct apx_es_transport_tag
    simulation).
 5. **AUTOSAR OS & integrator docs**: Provide an explicit AUTOSAR OS / RTOS integration template and thorough
    documentation in `docs/` so locking, task/ISR boundaries, and multi-channel node binding are completely transparent.
-6. **Next step before locking `platform.h` / `transport.h` / `client.h`**: Review `ipc_manager` patterns so `apx_es`'s
+6. **Next step before locking `platform.h` / `transport.h` / `client.h`**: Review `bifrost-ipc` patterns so `apx_es`'s
    channel-binding and lock/transport hooks make connecting any APX static node to a `bifrost-ipc` channel effortless.

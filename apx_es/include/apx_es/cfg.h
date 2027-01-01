@@ -4,7 +4,7 @@
  * \date      2026-12-31
  * \brief     APX-ES compile-time configuration defaults
  *
- * Copyright (c) 2026 Conny Gustafsson
+ * Copyright (c) 2026-2027 Conny Gustafsson
  * SPDX-License-Identifier: MIT
  * See LICENSE in project root for full license terms.
  ******************************************************************************/
@@ -23,6 +23,11 @@
 //////////////////////////////////////////////////////////////////////////////
 // PUBLIC CONSTANTS AND DATA TYPES
 //////////////////////////////////////////////////////////////////////////////
+
+/** Maximum number of static APX nodes attached to a single apx_es_client_t. */
+#ifndef APX_ES_MAX_NODES
+# define APX_ES_MAX_NODES 4u
+#endif
 
 /** Maximum number of virtual files per local or remote file map. */
 #ifndef APX_ES_MAX_FILES
