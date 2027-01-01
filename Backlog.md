@@ -309,8 +309,15 @@ The focus of v0.5.5 is wiring `apx_es` into the `apx/static_node.h` contract, en
 and publishing the RTOS / AUTOSAR OS integrator guide (Phases 3–4 of
 [design/apx_es_spec.md](design/apx_es_spec.md)).
 
-## 1. Implement `NumHeader16` (`Message-Size: 16`) Framing Support on Server & Client
+## 1. Implement `NumHeader16` (`Message-Size: 16`) Framing Support on Server & Client (Completed)
 
+* **Status:** Completed. Removed the `APX_NOT_IMPLEMENTED_ERROR` rejection for `Message-Size: 16`
+  and `NumHeader-Format: 16` in `apx_core/src/server_connection.c`; wired negotiated
+  `num_header_size` (`2` vs. `4` bytes) across server and hosted client RX/TX paths
+  (`connection_interface.c`, `server_connection.c`, `client_connection.c`,
+  `socket_server_connection.c`, `tls_server_connection.c`, `socket_client_connection.c`,
+  `server_test_connection.c`, `client_test_connection.c`); and added multi-byte (>127 B)
+  `NumHeader16` unit and live integration coverage.
 * Remove the current `APX_NOT_IMPLEMENTED_ERROR` rejection of `Message-Size: 16` /
   `NumHeader-Format: 16` greeting negotiation so `apx-server` natively serves `apx_es` clients
   (which default to `NumHeader16`).
@@ -320,9 +327,19 @@ and publishing the RTOS / AUTOSAR OS integrator guide (Phases 3–4 of
 * Add unit and integration tests exercising multi-byte (>127 byte) `NumHeader16` payloads
   end-to-end.
 
-## 2. APX-ES Static Node Runtime, Dual-Mode Client, Live Interop & ARM Cross-Compile
+## 2. APX-ES Static Node Runtime, Dual-Mode Client, Live Interop & ARM Cross-Compile (Completed)
 
-* **Static Node & Dual-Mode Client (`apx_es/node.c`, `apx_es/client.c`, `compat/apx/static_node.h`)**:
+* **Status:** Completed. Implemented zero-heap `apx_es_node_t` (`apx_es/include/apx_es/node.h`,
+  `apx_es/src/node.c`), dual-mode `apx_es_client_t` (`apx_es/include/apx_es/client.h`,
+  `apx_es/src/client.c`), and `apx_es/include/facade/apx/static_node.h` compiling unmodified
+  golden static nodes (`SimpleClient`, `TempSensor`, `TempDisplay`, `RefProvider`, `RefConsumer`)
+  against `libapx_es.a` with zero heap (`apx_es_zero_heap_check`); added reference ports under
+  `apx_es/port/` (`host_posix/`, `autosar_os/`, `baremetal/`), live multi-process `pytest`
+  interop (`tests/test_apx_es.py`), standalone `apx_es/CMakeLists.txt` +
+  `cmake/arm-none-eabi-toolchain.cmake` (note: ARM binary cross-compile verification requires
+  installing `arm-none-eabi-gcc`), and integrator documentation (`docs/guides/apx_es.rst`); and
+  retired `legacy/apx_es/` (removing `legacy/`).
+* **Static Node & Dual-Mode Client (`apx_es/node.c`, `apx_es/client.c`, `facade/apx/static_node.h`)**:
   * Implement zero-heap `apx/static_node.h` facade with caller-bound static RAM storage and
     inline 5-file containers (`.apx`, `.out`, `.in`, `.cout`, `.cin`), compiling existing
     `example/static_nodes/` golden nodes (`SimpleClient`, `TempSensor`, `TempDisplay`,
