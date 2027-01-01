@@ -431,17 +431,24 @@ def test_queued_port_definition_rejected_with_nack(definition_server, apx_log_bi
     assert definition_server.is_running
 
 
-@pytest.mark.parametrize("greeting", [
-    b"RMFP/1.1\nMessage-Size: 16\n\n",
-    b"RMFP/1.1\nNumHeader-Format: 16\n\n",
-    b"RMFP/1.0\nNumHeader-Format: 16\n\n",
-])
-def test_numheader16_greeting_rejected(definition_server, greeting):
+@pytest.mark.parametrize(
+    ("greeting", "expected_opcode"),
+    [
+        (b"RMFP/1.1\nMessage-Size: 16\n\n", 20),       # RMF_CMD_ACCEPT_HEADER
+        (b"RMFP/1.1\nNumHeader-Format: 16\n\n", 20),   # RMF_CMD_ACCEPT_HEADER
+        (b"RMFP/1.0\nNumHeader-Format: 16\n\n", 0),    # RMF_CMD_ACK_MSG
+    ],
+)
+def test_numheader16_greeting_accepted(definition_server, greeting, expected_opcode):
     sock = definition_server.connect()
     try:
         sock.settimeout(3.0)
         sock.sendall(encode_numheader32(greeting))
-        assert sock.recv(64) == b""
+        reply = sock.recv(64)
+        assert len(reply) >= 9
+        # 1-byte NumHeader16 (<128) + 4-byte RMF_CMD_AREA_START_ADDRESS + 4-byte LE cmd opcode
+        assert reply[0] == len(reply) - 1
+        assert opcode(reply[1:]) == expected_opcode
     finally:
         sock.close()
     assert definition_server.is_running

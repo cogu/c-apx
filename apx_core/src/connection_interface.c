@@ -2,7 +2,7 @@
  * \file      connection_interface.c
  * \brief     Shared connection message buffering
  *
- * Copyright (c) 2026 Conny Gustafsson
+ * Copyright (c) 2026-2027 Conny Gustafsson
  * SPDX-License-Identifier: MIT
  * See LICENSE in project root for full license terms.
  ******************************************************************************/
@@ -50,8 +50,41 @@ static apx_error_t append_message(adt_bytearray_t *buffer, apx_size_t max_buffer
   return APX_NO_ERROR;
 }
 
-apx_error_t apx_connection_buffer_append_data_message(adt_bytearray_t *buffer, apx_size_t max_buffer_size,
-  uint32_t write_address, bool more_bit, uint8_t const *data, int32_t size, int32_t *bytes_available)
+static apx_error_t encode_numheader(
+  uint8_t *header, int32_t header_cap, apx_size_t num_header_size, apx_size_t payload_size, apx_size_t *out_len)
+{
+  int32_t encoded;
+  if (num_header_size == UINT16_SIZE)
+  {
+    if (payload_size > NUMHEADER16_MAX_NUM_LONG)
+    {
+      return APX_MSG_TOO_LARGE_ERROR;
+    }
+    encoded = numheader_encode16(header, header_cap, (uint16_t)payload_size);
+  }
+  else if (num_header_size == UINT32_SIZE)
+  {
+    if (payload_size > NUMHEADER32_MAX_NUM_LONG)
+    {
+      return APX_MSG_TOO_LARGE_ERROR;
+    }
+    encoded = numheader_encode32(header, header_cap, (uint32_t)payload_size);
+  }
+  else
+  {
+    return APX_INVALID_ARGUMENT_ERROR;
+  }
+  if (encoded <= 0)
+  {
+    return APX_MSG_TOO_LARGE_ERROR;
+  }
+  *out_len = (apx_size_t)encoded;
+  return APX_NO_ERROR;
+}
+
+apx_error_t apx_connection_buffer_append_data_message_with_header_size(adt_bytearray_t *buffer,
+  apx_size_t max_buffer_size, apx_size_t num_header_size, uint32_t write_address, bool more_bit, uint8_t const *data,
+  int32_t size, int32_t *bytes_available)
 {
   if ((buffer == NULL) || (bytes_available == NULL) || (size < 0) || ((size > 0) && (data == NULL)) ||
     (max_buffer_size == 0u) || (max_buffer_size > INT32_MAX) || (write_address > RMF_HIGH_ADDR_MAX))
@@ -64,7 +97,13 @@ apx_error_t apx_connection_buffer_append_data_message(adt_bytearray_t *buffer, a
     return APX_MSG_TOO_LARGE_ERROR;
   }
   uint8_t header[NUMHEADER32_LONG_SIZE + RMF_HIGH_ADDR_SIZE];
-  apx_size_t const numheader_size = numheader_encode32(header, sizeof(header), address_size + (apx_size_t)size);
+  apx_size_t numheader_size = 0u;
+  apx_error_t const hdr_rc = encode_numheader(
+    header, (int32_t)sizeof(header), num_header_size, address_size + (apx_size_t)size, &numheader_size);
+  if (hdr_rc != APX_NO_ERROR)
+  {
+    return hdr_rc;
+  }
   apx_size_t const encoded_address_size =
     rmf_address_encode(header + numheader_size, sizeof(header) - numheader_size, write_address, more_bit);
   assert(numheader_size > 0u);
@@ -73,8 +112,15 @@ apx_error_t apx_connection_buffer_append_data_message(adt_bytearray_t *buffer, a
     buffer, max_buffer_size, header, numheader_size + encoded_address_size, data, (apx_size_t)size, bytes_available);
 }
 
-apx_error_t apx_connection_buffer_append_direct_message(
-  adt_bytearray_t *buffer, apx_size_t max_buffer_size, uint8_t const *data, int32_t size, int32_t *bytes_available)
+apx_error_t apx_connection_buffer_append_data_message(adt_bytearray_t *buffer, apx_size_t max_buffer_size,
+  uint32_t write_address, bool more_bit, uint8_t const *data, int32_t size, int32_t *bytes_available)
+{
+  return apx_connection_buffer_append_data_message_with_header_size(
+    buffer, max_buffer_size, UINT32_SIZE, write_address, more_bit, data, size, bytes_available);
+}
+
+apx_error_t apx_connection_buffer_append_direct_message_with_header_size(adt_bytearray_t *buffer,
+  apx_size_t max_buffer_size, apx_size_t num_header_size, uint8_t const *data, int32_t size, int32_t *bytes_available)
 {
   if ((buffer == NULL) || (bytes_available == NULL) || (size < 0) || ((size > 0) && (data == NULL)) ||
     (max_buffer_size == 0u) || (max_buffer_size > INT32_MAX))
@@ -86,7 +132,20 @@ apx_error_t apx_connection_buffer_append_direct_message(
     return APX_MSG_TOO_LARGE_ERROR;
   }
   uint8_t header[NUMHEADER32_LONG_SIZE];
-  apx_size_t const header_size = numheader_encode32(header, sizeof(header), (apx_size_t)size);
+  apx_size_t header_size = 0u;
+  apx_error_t const hdr_rc =
+    encode_numheader(header, (int32_t)sizeof(header), num_header_size, (apx_size_t)size, &header_size);
+  if (hdr_rc != APX_NO_ERROR)
+  {
+    return hdr_rc;
+  }
   assert(header_size > 0u);
   return append_message(buffer, max_buffer_size, header, header_size, data, (apx_size_t)size, bytes_available);
+}
+
+apx_error_t apx_connection_buffer_append_direct_message(
+  adt_bytearray_t *buffer, apx_size_t max_buffer_size, uint8_t const *data, int32_t size, int32_t *bytes_available)
+{
+  return apx_connection_buffer_append_direct_message_with_header_size(
+    buffer, max_buffer_size, UINT32_SIZE, data, size, bytes_available);
 }

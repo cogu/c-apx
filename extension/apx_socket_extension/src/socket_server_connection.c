@@ -4,7 +4,7 @@
  * \date      2018-09-26
  * \brief     socket server connection class
  *
- * Copyright (c) 2018-2026 Conny Gustafsson
+ * Copyright (c) 2018-2027 Conny Gustafsson
  * SPDX-License-Identifier: MIT
  * See LICENSE in project root for full license terms.
  ******************************************************************************/
@@ -352,13 +352,14 @@ static apx_error_t connection_transmit_data_message(apx_socket_server_connection
 {
   if (self != NULL)
   {
-    apx_error_t result = apx_connection_buffer_append_data_message(
-      &self->send_buffer, self->default_buffer_size, write_address, more_bit, msg_data, msg_size, bytes_available);
+    apx_size_t const nh_size = apx_server_connection_get_num_header_size(&self->base);
+    apx_error_t result = apx_connection_buffer_append_data_message_with_header_size(&self->send_buffer,
+      self->default_buffer_size, nh_size, write_address, more_bit, msg_data, msg_size, bytes_available);
     if (result == APX_BUFFER_FULL_ERROR)
     {
       connection_send_packet(self);
-      result = apx_connection_buffer_append_data_message(
-        &self->send_buffer, self->default_buffer_size, write_address, more_bit, msg_data, msg_size, bytes_available);
+      result = apx_connection_buffer_append_data_message_with_header_size(&self->send_buffer, self->default_buffer_size,
+        nh_size, write_address, more_bit, msg_data, msg_size, bytes_available);
     }
     return result;
   }
@@ -370,13 +371,14 @@ static apx_error_t connection_transmit_direct_message(
 {
   if (self != NULL)
   {
-    apx_error_t result = apx_connection_buffer_append_direct_message(
-      &self->send_buffer, self->default_buffer_size, msg_data, msg_size, bytes_available);
+    apx_size_t const nh_size = apx_server_connection_get_num_header_size(&self->base);
+    apx_error_t result = apx_connection_buffer_append_direct_message_with_header_size(
+      &self->send_buffer, self->default_buffer_size, nh_size, msg_data, msg_size, bytes_available);
     if (result == APX_BUFFER_FULL_ERROR)
     {
       connection_send_packet(self);
-      result = apx_connection_buffer_append_direct_message(
-        &self->send_buffer, self->default_buffer_size, msg_data, msg_size, bytes_available);
+      result = apx_connection_buffer_append_direct_message_with_header_size(
+        &self->send_buffer, self->default_buffer_size, nh_size, msg_data, msg_size, bytes_available);
     }
     return result;
   }

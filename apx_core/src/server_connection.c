@@ -4,7 +4,7 @@
  * \date      2018-09-26
  * \brief     Base class for all APX server connections
  *
- * Copyright (c) 2018-2026 Conny Gustafsson
+ * Copyright (c) 2018-2027 Conny Gustafsson
  * SPDX-License-Identifier: MIT
  * See LICENSE in project root for full license terms.
  ******************************************************************************/
@@ -1041,7 +1041,20 @@ static uint8_t const *parse_message(apx_server_connection_t *self, uint8_t const
   if (begin < end)
   {
     uint32_t msg_size = 0u;
-    uint8_t const *result = numheader_decode32(begin, end, &msg_size);
+    apx_connection_state_t const state = apx_server_connection_get_connection_state(self);
+    apx_size_t const num_header_size = apx_server_connection_get_num_header_size(self);
+    bool const use_nh16 = (state == APX_CONNECTION_STATE_ACCEPTED) && (num_header_size == UINT16_SIZE);
+    uint8_t const *result;
+    if (use_nh16)
+    {
+      uint16_t msg_size16 = 0u;
+      result = numheader_decode16(begin, end, &msg_size16);
+      msg_size = (uint32_t)msg_size16;
+    }
+    else
+    {
+      result = numheader_decode32(begin, end, &msg_size);
+    }
     if (result == NULL)
     {
       *error_code = APX_PARSE_ERROR;
@@ -1055,9 +1068,9 @@ static uint8_t const *parse_message(apx_server_connection_t *self, uint8_t const
     else
     {
       uint8_t const *msg_data = result;
-      apx_connection_state_t const state = apx_server_connection_get_connection_state(self);
-      uint32_t const max_msg_size =
-        (state == APX_CONNECTION_STATE_ACCEPTED) ? (uint32_t)APX_MAX_MESSAGE_SIZE : (uint32_t)APX_MAX_GREETING_SIZE;
+      uint32_t const max_msg_size = (state == APX_CONNECTION_STATE_ACCEPTED) ?
+        (use_nh16 ? (uint32_t)NUMHEADER16_MAX_NUM_LONG : (uint32_t)APX_MAX_MESSAGE_SIZE) :
+        (uint32_t)APX_MAX_GREETING_SIZE;
       if (msg_size > max_msg_size)
       {
         *error_code = APX_MSG_TOO_LARGE_ERROR;
@@ -1640,11 +1653,7 @@ static apx_error_t parse_protocol_header_line(apx_server_connection_t *self, uin
         result = bstr_parse_unsigned_long(next, end, 10, &size);
         if (result > next)
         {
-          if (size == 16u)
-          {
-            return APX_NOT_IMPLEMENTED_ERROR;
-          }
-          if (size != 32u)
+          if ((size != 16u) && (size != 32u))
           {
             return APX_INVALID_HEADER_ERROR;
           }

@@ -4,7 +4,7 @@
  * \date      2018-12-09
  * \brief     Server unit test connection
  *
- * Copyright (c) 2018-2026 Conny Gustafsson
+ * Copyright (c) 2018-2027 Conny Gustafsson
  * SPDX-License-Identifier: MIT
  * See LICENSE in project root for full license terms.
  ******************************************************************************/
@@ -599,12 +599,26 @@ static apx_error_t apx_server_test_connection_transmit_data_message(apx_server_t
   uint8_t header[NUMHEADER32_LONG_SIZE + RMF_HIGH_ADDR_SIZE];
   apx_size_t const address_size = rmf_needed_encoding_size(write_address);
   apx_size_t const payload_size = address_size + msg_size;
+  apx_size_t const nh_size = apx_server_connection_get_num_header_size(&self->base);
+  int32_t header1_encoded;
   if (payload_size > self->default_buffer_size)
   {
     return APX_MSG_TOO_LARGE_ERROR;
   }
-  apx_size_t const header1_size = numheader_encode32(header, sizeof(header), payload_size);
-  assert(header1_size > 0);
+  if (nh_size == UINT16_SIZE)
+  {
+    if (payload_size > NUMHEADER16_MAX_NUM_LONG)
+    {
+      return APX_MSG_TOO_LARGE_ERROR;
+    }
+    header1_encoded = numheader_encode16(header, (int32_t)sizeof(header), (uint16_t)payload_size);
+  }
+  else
+  {
+    header1_encoded = numheader_encode32(header, (int32_t)sizeof(header), payload_size);
+  }
+  assert(header1_encoded > 0);
+  apx_size_t const header1_size = (apx_size_t)header1_encoded;
   apx_size_t const header2_size =
     rmf_address_encode(header + header1_size, sizeof(header) - header1_size, write_address, more_bit);
   assert(header2_size == address_size);
@@ -627,11 +641,26 @@ static apx_error_t apx_server_test_connection_transmit_direct_message(
   apx_server_test_connection_t *self, uint8_t const *msg_data, int32_t msg_size, int32_t *bytes_available)
 {
   uint8_t header[NUMHEADER32_LONG_SIZE];
+  apx_size_t const nh_size = apx_server_connection_get_num_header_size(&self->base);
+  int32_t header_encoded;
   if (msg_size > ((int32_t)self->default_buffer_size))
   {
     return APX_MSG_TOO_LARGE_ERROR;
   }
-  apx_size_t const header_size = numheader_encode32(header, sizeof(header), msg_size);
+  if (nh_size == UINT16_SIZE)
+  {
+    if ((apx_size_t)msg_size > NUMHEADER16_MAX_NUM_LONG)
+    {
+      return APX_MSG_TOO_LARGE_ERROR;
+    }
+    header_encoded = numheader_encode16(header, (int32_t)sizeof(header), (uint16_t)msg_size);
+  }
+  else
+  {
+    header_encoded = numheader_encode32(header, (int32_t)sizeof(header), (uint32_t)msg_size);
+  }
+  assert(header_encoded > 0);
+  apx_size_t const header_size = (apx_size_t)header_encoded;
   apx_size_t const bytes_to_send = header_size + msg_size;
   apx_size_t const buffer_available = ((apx_size_t)adt_bytearray_length(&self->transmit_buffer)) - self->pending_bytes;
   if (bytes_to_send > buffer_available)

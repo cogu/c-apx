@@ -4,7 +4,7 @@
  * \date      2018-12-31
  * \brief     Base class for client connections
  *
- * Copyright (c) 2018-2026 Conny Gustafsson
+ * Copyright (c) 2018-2027 Conny Gustafsson
  * SPDX-License-Identifier: MIT
  * See LICENSE in project root for full license terms.
  ******************************************************************************/
@@ -433,7 +433,7 @@ static void send_greeting_header(apx_client_connection_t *self)
 {
   int32_t greeting_size;
   apx_connection_interface_t const *connection;
-  int message_format = 32;
+  int const message_format = (self->base.num_header_size == UINT16_SIZE) ? 16 : 32;
   char greeting[RMF_GREETING_MAX_LEN];
   char *p = &greeting[0];
   if (self->base.rmf_version_id >= RMF_PROTOCOL_VERSION_ID_1_1)
@@ -524,7 +524,18 @@ static uint8_t const *parse_message(apx_client_connection_t *self, uint8_t const
   if (begin < end)
   {
     uint32_t msg_size = 0u;
-    uint8_t const *result = numheader_decode32(begin, end, &msg_size);
+    bool const use_nh16 = (self->base.num_header_size == UINT16_SIZE);
+    uint8_t const *result;
+    if (use_nh16)
+    {
+      uint16_t msg_size16 = 0u;
+      result = numheader_decode16(begin, end, &msg_size16);
+      msg_size = (uint32_t)msg_size16;
+    }
+    else
+    {
+      result = numheader_decode32(begin, end, &msg_size);
+    }
     if (result == NULL)
     {
       *error_code = APX_PARSE_ERROR;
@@ -538,8 +549,9 @@ static uint8_t const *parse_message(apx_client_connection_t *self, uint8_t const
     else
     {
       uint8_t const *msg_data = result;
-      uint32_t const max_msg_size =
-        self->is_greeting_accepted ? (uint32_t)APX_MAX_MESSAGE_SIZE : (uint32_t)APX_MAX_GREETING_RESPONSE_SIZE;
+      uint32_t const max_msg_size = self->is_greeting_accepted ?
+        (use_nh16 ? (uint32_t)NUMHEADER16_MAX_NUM_LONG : (uint32_t)APX_MAX_MESSAGE_SIZE) :
+        (uint32_t)APX_MAX_GREETING_RESPONSE_SIZE;
       if (msg_size > max_msg_size)
       {
         *error_code = APX_MSG_TOO_LARGE_ERROR;

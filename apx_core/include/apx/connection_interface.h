@@ -4,7 +4,7 @@
  * \date      2021-01-01
  * \brief     Abstract connection interface
  *
- * Copyright (c) 2021-2026 Conny Gustafsson
+ * Copyright (c) 2021-2027 Conny Gustafsson
  * SPDX-License-Identifier: MIT
  * See LICENSE in project root for full license terms.
  ******************************************************************************/
@@ -70,5 +70,10 @@ apx_error_t apx_connection_buffer_append_data_message(adt_bytearray_t *buffer, a
   uint32_t write_address, bool more_bit, uint8_t const *data, int32_t size, int32_t *bytes_available);
 apx_error_t apx_connection_buffer_append_direct_message(
   adt_bytearray_t *buffer, apx_size_t max_buffer_size, uint8_t const *data, int32_t size, int32_t *bytes_available);
+apx_error_t apx_connection_buffer_append_data_message_with_header_size(adt_bytearray_t *buffer,
+  apx_size_t max_buffer_size, apx_size_t num_header_size, uint32_t write_address, bool more_bit, uint8_t const *data,
+  int32_t size, int32_t *bytes_available);
+apx_error_t apx_connection_buffer_append_direct_message_with_header_size(adt_bytearray_t *buffer,
+  apx_size_t max_buffer_size, apx_size_t num_header_size, uint8_t const *data, int32_t size, int32_t *bytes_available);
 
 #endif // APX_CONNECTION_INTERFACE_H

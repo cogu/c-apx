@@ -4,7 +4,7 @@
  * \date      2019-11-29
  * \brief     Unit tests for server connection
  *
- * Copyright (c) 2019-2026 Conny Gustafsson
+ * Copyright (c) 2019-2027 Conny Gustafsson
  * SPDX-License-Identifier: MIT
  * See LICENSE in project root for full license terms.
  ******************************************************************************/
@@ -46,7 +46,8 @@ static void test_legacy_greeting_without_headers_is_accepted(CuTest *tc);
 static void test_legacy_num_header_format_is_parsed_from_greeting_header(CuTest *tc);
 static void test_legacy_greeting_rejects_message_size(CuTest *tc);
 static void test_greeting_rejects_invalid_message_format(CuTest *tc);
-static void test_greeting_rejects_16bit_message_format(CuTest *tc);
+static void test_greeting_accepts_16bit_message_format(CuTest *tc);
+static void test_numheader16_multibyte_rx_and_tx(CuTest *tc);
 static void test_greeting_rejects_connection_type_header(CuTest *tc);
 static void test_accept_header_is_sent_when_new_greeting_format_is_seen(CuTest *tc);
 static void test_msg_size_hint_returned_for_partial_message(CuTest *tc);
@@ -87,7 +88,8 @@ CuSuite *testsuite_apx_server_connection(void)
   SUITE_ADD_TEST(suite, test_legacy_num_header_format_is_parsed_from_greeting_header);
   SUITE_ADD_TEST(suite, test_legacy_greeting_rejects_message_size);
   SUITE_ADD_TEST(suite, test_greeting_rejects_invalid_message_format);
-  SUITE_ADD_TEST(suite, test_greeting_rejects_16bit_message_format);
+  SUITE_ADD_TEST(suite, test_greeting_accepts_16bit_message_format);
+  SUITE_ADD_TEST(suite, test_numheader16_multibyte_rx_and_tx);
   SUITE_ADD_TEST(suite, test_greeting_rejects_connection_type_header);
   SUITE_ADD_TEST(suite, test_accept_header_is_sent_when_new_greeting_format_is_seen);
   SUITE_ADD_TEST(suite, test_msg_size_hint_returned_for_partial_message);
@@ -770,7 +772,7 @@ static void test_greeting_rejects_invalid_message_format(CuTest *tc)
   }
 }
 
-static void test_greeting_rejects_16bit_message_format(CuTest *tc)
+static void test_greeting_accepts_16bit_message_format(CuTest *tc)
 {
   char const *const greetings[] = {
     "RMFP/1.1\nMessage-Size: 16\n\n",
@@ -784,14 +786,128 @@ static void test_greeting_rejects_16bit_message_format(CuTest *tc)
   {
     apx_server_test_connection_t *connection = apx_server_test_connection_new();
     CuAssertPtrNotNull(tc, connection);
+    apx_connection_base_start(&connection->base.base);
     CuAssertUIntEquals(
-      tc, APX_NOT_IMPLEMENTED_ERROR, apx_server_test_connection_send_custom_greeting_header(connection, greetings[i]));
-    CuAssertUIntEquals(tc, APX_NOT_IMPLEMENTED_ERROR, apx_server_test_connection_get_last_error(connection));
-    CuAssertUIntEquals(tc, UINT32_SIZE, apx_server_test_connection_get_num_header_size(connection));
-    CuAssertTrue(tc, apx_server_connection_get_connection_state(&connection->base) != APX_CONNECTION_STATE_ACCEPTED);
-    CuAssertIntEquals(tc, 0, apx_server_test_connection_log_length(connection));
+      tc, APX_NO_ERROR, apx_server_test_connection_send_custom_greeting_header(connection, greetings[i]));
+    CuAssertUIntEquals(tc, APX_NO_ERROR, apx_server_test_connection_get_last_error(connection));
+    CuAssertUIntEquals(tc, UINT16_SIZE, apx_server_test_connection_get_num_header_size(connection));
+    CuAssertIntEquals(tc, APX_CONNECTION_STATE_ACCEPTED, apx_server_connection_get_connection_state(&connection->base));
+    apx_server_test_connection_run(connection);
+    CuAssertIntEquals(tc, 1, apx_server_test_connection_log_length(connection));
     apx_server_test_connection_delete(connection);
   }
+}
+
+static void test_numheader16_multibyte_rx_and_tx(CuTest *tc)
+{
+  /* Build a >127-byte APX definition to exercise 2-byte NumHeader16 on RX and TX */
+  static char const apx_def[] = "APX/1.3\n"
+                                "N\"Nh16Node\"\n"
+                                "R\"LargeInput\"B[200]\n"
+                                "R\"ExtraSignalOne\"L:=0\n"
+                                "R\"ExtraSignalTwo\"L:=0\n"
+                                "R\"ExtraSignalThree\"L:=0\n"
+                                "R\"ExtraSignalFour\"L:=0\n"
+                                "P\"OutputVal\"L:=0\n";
+  apx_size_t const def_len = (apx_size_t)(sizeof(apx_def) - 1u);
+  CuAssertTrue(tc, def_len > NUMHEADER16_MAX_NUM_SHORT);
+
+  apx_server_test_connection_t *connection = apx_server_test_connection_new();
+  CuAssertPtrNotNull(tc, connection);
+  apx_connection_base_start(&connection->base.base);
+  CuAssertUIntEquals(tc, APX_NO_ERROR,
+    apx_server_test_connection_send_custom_greeting_header(connection, "RMFP/1.1\nMessage-Size: 16\n\n"));
+  CuAssertUIntEquals(tc, UINT16_SIZE, apx_server_test_connection_get_num_header_size(connection));
+  apx_server_test_connection_run(connection);
+  CuAssertIntEquals(tc, 1, apx_server_test_connection_log_length(connection));
+  apx_server_test_connection_clear_log(connection);
+
+  /* Send PUBLISH_FILE for Nh16Node.apx framed with NumHeader16 */
+  {
+    rmf_file_info_t file_info;
+    uint8_t cmd_buf[128];
+    uint8_t frame[160];
+    apx_size_t parse_len = 0u;
+
+    rmf_file_info_create(&file_info, APX_DEFINITION_ADDRESS_START, def_len, "Nh16Node.apx", RMF_FILE_TYPE_FIXED,
+      RMF_DIGEST_TYPE_NONE, NULL);
+    apx_size_t const cmd_len = rmf_encode_publish_file_cmd(cmd_buf, sizeof(cmd_buf), &file_info);
+    rmf_file_info_destroy(&file_info);
+    CuAssertTrue(tc, cmd_len > 0u);
+
+    apx_size_t const addr_len = rmf_needed_encoding_size(RMF_CMD_AREA_START_ADDRESS);
+    int32_t const nh_len = numheader_encode16(frame, (int32_t)sizeof(frame), (uint16_t)(addr_len + cmd_len));
+    CuAssertTrue(tc, nh_len > 0);
+    CuAssertUIntEquals(tc, addr_len,
+      rmf_address_encode(frame + nh_len, sizeof(frame) - (apx_size_t)nh_len, RMF_CMD_AREA_START_ADDRESS, false));
+    memcpy(frame + nh_len + addr_len, cmd_buf, cmd_len);
+    apx_size_t const total_len = (apx_size_t)nh_len + addr_len + cmd_len;
+
+    CuAssertIntEquals(
+      tc, 0, apx_server_connection_on_data_received(&connection->base, frame, total_len, &parse_len, NULL));
+    CuAssertUIntEquals(tc, total_len, parse_len);
+    apx_server_test_connection_run(connection);
+    CuAssertIntEquals(tc, 1, apx_server_test_connection_log_length(connection)); /* OPEN_FILE(0x4000000) */
+    apx_server_test_connection_clear_log(connection);
+  }
+
+  /* Send >127-byte .apx file content framed with 2-byte NumHeader16 */
+  {
+    uint8_t frame[512];
+    apx_size_t const addr_len = rmf_needed_encoding_size(APX_DEFINITION_ADDRESS_START);
+    uint16_t const payload_len = (uint16_t)(addr_len + def_len);
+    int32_t const nh_len = numheader_encode16(frame, (int32_t)sizeof(frame), payload_len);
+    apx_size_t parse_len = 0u;
+
+    CuAssertIntEquals(tc, (int)NUMHEADER16_LONG_SIZE, nh_len); /* Strictly 2-byte NumHeader16! */
+    CuAssertUIntEquals(tc, addr_len,
+      rmf_address_encode(frame + nh_len, sizeof(frame) - (apx_size_t)nh_len, APX_DEFINITION_ADDRESS_START, false));
+    memcpy(frame + nh_len + addr_len, (uint8_t const *)apx_def, def_len);
+    apx_size_t const total_len = (apx_size_t)nh_len + addr_len + def_len;
+
+    CuAssertIntEquals(
+      tc, 0, apx_server_connection_on_data_received(&connection->base, frame, total_len, &parse_len, NULL));
+    CuAssertUIntEquals(tc, total_len, parse_len);
+    apx_server_test_connection_run(connection);
+  }
+
+  /* Server published Nh16Node.in (200 bytes) + .cin + .cout; open Nh16Node.in (at address 0) and verify server TX uses
+   * 2-byte NumHeader16! */
+  apx_server_test_connection_clear_log(connection);
+  {
+    uint8_t cmd_buf[16];
+    uint8_t frame[32];
+    apx_size_t const cmd_len = rmf_encode_open_file_cmd(cmd_buf, sizeof(cmd_buf), APX_PORT_DATA_ADDRESS_START);
+    apx_size_t const addr_len = rmf_needed_encoding_size(RMF_CMD_AREA_START_ADDRESS);
+    int32_t const nh_len = numheader_encode16(frame, (int32_t)sizeof(frame), (uint16_t)(addr_len + cmd_len));
+    apx_size_t parse_len = 0u;
+
+    CuAssertTrue(tc, nh_len > 0);
+    CuAssertUIntEquals(tc, addr_len,
+      rmf_address_encode(frame + nh_len, sizeof(frame) - (apx_size_t)nh_len, RMF_CMD_AREA_START_ADDRESS, false));
+    memcpy(frame + nh_len + addr_len, cmd_buf, cmd_len);
+    apx_size_t const total_len = (apx_size_t)nh_len + addr_len + cmd_len;
+
+    CuAssertIntEquals(
+      tc, 0, apx_server_connection_on_data_received(&connection->base, frame, total_len, &parse_len, NULL));
+    CuAssertUIntEquals(tc, total_len, parse_len);
+    apx_server_test_connection_run(connection);
+
+    CuAssertIntEquals(tc, 1, apx_server_test_connection_log_length(connection));
+    adt_bytearray_t *packet = apx_server_test_connection_get_log_packet(connection, 0);
+    CuAssertPtrNotNull(tc, packet);
+    uint8_t const *pkt_data = adt_bytearray_const_data(packet);
+    uint32_t const pkt_len = adt_bytearray_length(packet);
+    uint16_t decoded_len16 = 0u;
+    uint8_t const *after_nh = numheader_decode16(pkt_data, pkt_data + pkt_len, &decoded_len16);
+    CuAssertPtrNotNull(tc, after_nh);
+    /* Must use 2-byte NumHeader16 (NOT 4-byte NumHeader32) for 218-byte payload (2-byte addr + 216-byte .in)! */
+    CuAssertIntEquals(tc, (int)NUMHEADER16_LONG_SIZE, (int)(after_nh - pkt_data));
+    CuAssertUIntEquals(tc, 218u, decoded_len16);
+    CuAssertUIntEquals(tc, 220u, pkt_len);
+  }
+
+  apx_server_test_connection_delete(connection);
 }
 
 static void test_greeting_rejects_connection_type_header(CuTest *tc)
@@ -821,19 +937,19 @@ static void test_accept_header_is_sent_when_new_greeting_format_is_seen(CuTest *
   adt_bytearray_t *packet;
   uint8_t actual[13];
   uint8_t expected[13] = {
-      // message size
+    // message size
     12,
-      // write address
+    // write address
     0xBFu,
     0xFFu,
     0xFCu,
     0x00u,
-      // command type
+    // command type
     (uint8_t)RMF_CMD_ACCEPT_HEADER,
     0u,
     0u,
     0u,
-      // connection id
+    // connection id
     0x00u,
     0x00u,
     0x00u,
@@ -993,7 +1109,7 @@ static void test_port_count_files_published_for_apx13_node(CuTest *tc)
   CuAssertIntEquals(tc, acknowledge_size, adt_bytearray_length(packet));
   apx_server_test_connection_clear_log(connection);
 
-   // Publish provide port data file and definition file from client
+  // Publish provide port data file and definition file from client
   uint8_t const provide_port_data[1] = {0u};
   CuAssertIntEquals(tc, APX_NO_ERROR,
     apx_server_test_connection_publish_remote_file(connection, APX_PORT_DATA_ADDRESS_START, "TestNode13.out", 1u));
@@ -1007,24 +1123,24 @@ static void test_port_count_files_published_for_apx13_node(CuTest *tc)
   CuAssertIntEquals(tc, open_request_size, adt_bytearray_length(packet));
   apx_server_test_connection_clear_log(connection);
 
-   // Client writes APX/1.3 definition data
+  // Client writes APX/1.3 definition data
   CuAssertIntEquals(tc, APX_NO_ERROR,
     apx_server_test_connection_write_remote_data(
       connection, APX_DEFINITION_ADDRESS_START, (uint8_t const *)apx_text, definition_size));
   apx_server_test_connection_run(connection);
-   // Server sends open request for TestNode13.out
+  // Server sends open request for TestNode13.out
   CuAssertIntEquals(tc, 1u, apx_server_test_connection_log_length(connection));
   packet = apx_server_test_connection_get_log_packet(connection, 0);
   CuAssertPtrNotNull(tc, packet);
   CuAssertIntEquals(tc, open_request_size, adt_bytearray_length(packet));
   apx_server_test_connection_clear_log(connection);
 
-   // Client writes initial provide port data
+  // Client writes initial provide port data
   CuAssertIntEquals(tc, APX_NO_ERROR,
     apx_server_test_connection_write_remote_data(connection, APX_PORT_DATA_ADDRESS_START, provide_port_data, 1u));
   apx_server_test_connection_run(connection);
 
-   // Verify server announces both .cout and .cin before .in
+  // Verify server announces both .cout and .cin before .in
   rmf_file_info_t announced_file_info;
   rmf_file_info_create(&announced_file_info, 0, 0, NULL, RMF_FILE_TYPE_FIXED, RMF_DIGEST_TYPE_NONE, NULL);
   int announce_count = 0;
@@ -1088,7 +1204,7 @@ static void test_port_count_files_published_for_apx13_node(CuTest *tc)
   CuAssertStrEquals(tc, "TestNode13.cin", apx_file_get_name(cin_file));
   CuAssertUIntEquals(tc, 2u, apx_file_get_size(cin_file));
 
-   // Open .cout and verify server marks file open
+  // Open .cout and verify server marks file open
   apx_server_test_connection_clear_log(connection);
   CuAssertIntEquals(
     tc, APX_NO_ERROR, apx_server_test_connection_request_open_local_file(connection, "TestNode13.cout"));
@@ -1096,7 +1212,7 @@ static void test_port_count_files_published_for_apx13_node(CuTest *tc)
   CuAssertIntEquals(tc, 1u, apx_server_test_connection_log_length(connection));
   CuAssertTrue(tc, apx_file_is_open(cout_file));
 
-   // Open .cin and verify server marks file open
+  // Open .cin and verify server marks file open
   apx_server_test_connection_clear_log(connection);
   CuAssertIntEquals(tc, APX_NO_ERROR, apx_server_test_connection_request_open_local_file(connection, "TestNode13.cin"));
   apx_server_test_connection_run(connection);
